@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Átirányítás a legfrissebb verzióra…</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111318;
+      color: #e6e8ef;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 24px;
+    }
+    .box {
+      max-width: 480px;
+      background: #1a1e26;
+      border: 1px solid #2d3442;
+      border-radius: 12px;
+      padding: 24px;
+      line-height: 1.5;
+    }
+    a { color: #7cc4ff; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <p id="status">Legfrissebb verzió keresése…</p>
+    <p><a id="manualLink" href="./kerteszetmester_2027_v2_1.html">Kézi megnyitás</a></p>
+  </div>
+
+  <script>
+    const OWNER = "kafagabor";
+    const REPO = "saj-t-app";
+    const PREFIX = "kerteszetmester_";
+    const FALLBACK = "kerteszetmester_2027_v2_1.html";
+
+    // Pl. "kerteszetmester_2027_v2_10.html" -> [2027, 2, 10]
+    function parseVersion(filename) {
+      const match = filename.match(/(\d+)(?:_v?|\.)?(\d+)?(?:_(\d+))?\.html$/i);
+      if (!match) return [0];
+      return match.slice(1).map(n => (n ? parseInt(n, 10) : 0));
+    }
+
+    function compareVersions(a, b) {
+      const va = parseVersion(a);
+      const vb = parseVersion(b);
+      const len = Math.max(va.length, vb.length);
+      for (let i = 0; i < len; i++) {
+        const diff = (va[i] || 0) - (vb[i] || 0);
+        if (diff !== 0) return diff;
+      }
+      return a.localeCompare(b);
+    }
+
+    function goTo(file) {
+      const url = "./" + encodeURIComponent(file);
+      document.getElementById("manualLink").href = url;
+      window.location.replace(url);
+    }
+
+    (async () => {
+      try {
+        const apiUrl = `https://api.github.com/repos/${OWNER}/${REPO}/contents/`;
+        const res = await fetch(apiUrl, { cache: "no-store" });
+        if (!res.ok) throw new Error("API status " + res.status);
+
+        const items = await res.json();
+        const candidates = items
+          .filter(item =>
+            item.type === "file" &&
+            item.name.startsWith(PREFIX) &&
+            item.name.endsWith(".html")
+          )
+          .map(item => item.name)
+          .sort(compareVersions);
+
+        const latest = candidates.length ? candidates[candidates.length - 1] : FALLBACK;
+        document.getElementById("status").textContent = `Átirányítás ide: ${latest}`;
+        goTo(latest);
+      } catch (err) {
+        document.getElementById("status").textContent =
+          `Automatikus ellenőrzés nem sikerült, tartalék verzió betöltése (${FALLBACK})…`;
+        goTo(FALLBACK);
+      }
+    })();
+  </script>
+</body>
+</html>
