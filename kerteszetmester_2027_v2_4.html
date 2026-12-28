@@ -381,7 +381,8 @@
     };
 
     function selectOptionsHtml(options, selectedValue, labelFormatter = (v) => v) {
-      const normalized = Array.from(new Set([selectedValue, ...options].filter(v => v !== undefined && v !== null && v !== '')));
+      const normalized = Array.from(new Set([selectedValue, ...options].filter(v => v !== undefined && v !== null && v !== '')))
+        .sort((a, b) => String(labelFormatter(a)).localeCompare(String(labelFormatter(b)), 'hu', { sensitivity: 'base' }));
       return normalized.map(v => `<option value="${esc(v)}" ${String(v) === String(selectedValue) ? 'selected' : ''}>${esc(labelFormatter(v))}</option>`).join('');
     }
 
@@ -400,13 +401,20 @@
       protFilterDate: '',
       protFilterPlant: '',
       protFilterProduct: '',
+      tableFilters: {
+        tasks: {},
+        propagation: {},
+        growing: {},
+        protection: {},
+        inventory: {}
+      },
       lossScenario: 10,
       dispatchTempC: 22,
       dispatchDay: 'Hétfő',
       calcWater: 10,
       calcDose: 10,
       calcUnit: 'g / 10 L',
-      calcProductName: 'Válassz készítményt'
+      calcProductName: ''
     };
 
     let confirmCallback = null;
@@ -607,7 +615,9 @@
     const fmtFt = (n) => new Intl.NumberFormat('hu-HU').format(Math.round(n || 0)) + ' Ft';
     const uid = (prefix) => `${prefix}-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`;
     const getPlant = (id) => state.plants.find(p => p.id === id) || { id: id || '-', nameHu: 'Ismeretlen', nameBot: '', readyDays: 120 };
-    const plantOptionsHtml = (selectedId) => state.plants.map(p => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.id)} – ${esc(p.nameHu)}</option>`).join('');
+    const plantOptionsHtml = (selectedId) => [...state.plants]
+      .sort((a, b) => String(a.nameHu || '').localeCompare(String(b.nameHu || ''), 'hu', { sensitivity: 'base' }))
+      .map(p => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.id)} – ${esc(p.nameHu)}</option>`).join('');
 
     function fmtDateDot(iso) {
       if (!iso) return '-';
@@ -657,14 +667,106 @@
       return diff > 0 ? diff : 0;
     }
 
-    function showToast(msg, type = 'success') {
-      const c = document.getElementById('toast-container');
-      const el = document.createElement('div');
-      el.className = `${type === 'error' ? 'bg-red-700' : 'bg-emerald-700'} text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 fade-in`;
-      el.innerHTML = `<i data-lucide="${type === 'error' ? 'alert-circle' : 'check-circle-2'}" class="w-4 h-4 shrink-0"></i><span>${esc(msg)}</span>`;
-      c.appendChild(el);
-      lucide.createIcons();
-      setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 300); }, 2800);
+    function normalizeSearchText(v) {
+      return String(v ?? '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+    }
+
+    function scoreFieldMatch(fieldValue, query) {
+      const q = normalizeSearchText(query);
+      if (!q) return 0;
+      const hay = normalizeSearchText(fieldValue);
+      if (!hay) return -1;
+      if (hay === q) return 1000;
+      if (hay.startsWith(q)) return 600 - Math.min(200, hay.length - q.length);
+      const words = hay.split(/[\s,;/|()\-–—]+/);
+      if (words.some(w => w.startsWith(q))) return 400;
+      const idx = hay.indexOf(q);
+      if (idx !== -1) return 200 - Math.min(100, idx);
+      const tokens = q.split(/\s+/).filter(Boolean);
+      if (tokens.length > 1 && tokens.every(t => hay.includes(t))) return 100;
+      return -1;
+    }
+
+    function filterAndRankRows(rows, tableKey, fieldGetters) {
+      const filters = (state.tableFilters && state.tableFilters[tableKey]) || {};
+      const activeEntries = Object.entries(filters).filter(([, q]) => String(q || '').trim() !== '');
+      if (!activeEntries.length) return rows;
+
+      const scored = [];
+      for (const row of rows) {
+        let totalScore = 0;
+        let allMatched = true;
+        for (const [colKey, q] of activeEntries) {
+          const getter = fieldGetters[colKey];
+          const val = getter ? getter(row) : '';
+          const s = scoreFieldMatch(val, q);
+          if (s < 0) {
+            allMatched = false;
+            break;
+          }
+          totalScore += s;
+        }
+        if (allMatched) {
+          scored.push({ row, totalScore });
+        }
+      }
+
+      scored.sort((a, b) => b.totalScore - a.totalScore);
+      const maxScore = scored.length ? scored[0].totalScore : 0;
+      const hasExactOrPrefix = scored.some(x => x.totalScore >= 400);
+      if (hasExactOrPrefix && scored.length > 1) {
+        const threshold = Math.max(200, maxScore * 0.45);
+        const narrowed = scored.filter(x => x.totalScore >= threshold);
+        if (narrowed.length) return narrowed.map(x => x.row);
+      }
+      return scored.map(x => x.row);
+    }
+
+    function columnFilterInput(tableKey, colKey, placeholder) {
+      const val = (state.tableFilters && state.tableFilters[tableKey] && state.tableFilters[tableKey][colKey]) || '';
+      const id = `col-filter-${tableKey}-${colKey}`;
+      return `<input id="${id}" type="text" value="${esc(val)}" oninput="onColumnFilterInput('${tableKey}', '${colKey}', this.value, this.selectionStart, this.selectionEnd)" placeholder="${esc(placeholder)}" class="mt-1.5 w-full min-w-[90px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case text-slate-900" />`;
+    }
+
+    function columnFilterSelect(tableKey, colKey, options, placeholder = 'Mind') {
+      const val = (state.tableFilters && state.tableFilters[tableKey] && state.tableFilters[tableKey][colKey]) || '';
+      const id = `col-filter-${tableKey}-${colKey}`;
+      const sorted = Array.from(new Set(options.filter(v => v !== undefined && v !== null && String(v).trim() !== '')))
+        .sort((a, b) => String(a).localeCompare(String(b), 'hu', { sensitivity: 'base' }));
+      return `<select id="${id}" onchange="onColumnFilterSelect('${tableKey}', '${colKey}', this.value)" class="mt-1.5 w-full min-w-[110px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case text-slate-900">
+        <option value="">${esc(placeholder)}</option>
+        ${sorted.map(opt => `<option value="${esc(opt)}" ${String(opt) === String(val) ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
+      </select>`;
+    }
+
+    function onColumnFilterInput(tableKey, colKey, value, selStart, selEnd) {
+      if (!state.tableFilters) state.tableFilters = {};
+      if (!state.tableFilters[tableKey]) state.tableFilters[tableKey] = {};
+      state.tableFilters[tableKey][colKey] = value;
+      render();
+      const el = document.getElementById(`col-filter-${tableKey}-${colKey}`);
+      if (el) {
+        el.focus();
+        const pos = Math.min(el.value.length, typeof selStart === 'number' ? selStart : el.value.length);
+        const endPos = Math.min(el.value.length, typeof selEnd === 'number' ? selEnd : pos);
+        try { el.setSelectionRange(pos, endPos); } catch (e) {}
+      }
+    }
+
+    function onColumnFilterSelect(tableKey, colKey, value) {
+      if (!state.tableFilters) state.tableFilters = {};
+      if (!state.tableFilters[tableKey]) state.tableFilters[tableKey] = {};
+      state.tableFilters[tableKey][colKey] = value;
+      render();
+    }
+
+    function hasActiveTableFilter(tableKey) {
+      const filters = (state.tableFilters && state.tableFilters[tableKey]) || {};
+      return Object.values(filters).some(v => String(v || '').trim() !== '');
     }
 
     function openModal(title, html) {
@@ -950,7 +1052,27 @@
     }
 
     function renderTasks() {
-      const filtered = state.tasks.filter(t => state.taskStatusFilter === 'all' || t.status === state.taskStatusFilter);
+      const statusFiltered = state.tasks.filter(t => state.taskStatusFilter === 'all' || t.status === state.taskStatusFilter);
+      const filtered = filterAndRankRows(statusFiltered, 'tasks', {
+        date: tk => `${fmtDateDot(tk.plannedDate)} ${tk.plannedDate || ''}`,
+        task: tk => `${tk.id} ${tk.description} ${getPlant(tk.plantId).nameHu}`,
+        type: tk => `${tk.type || ''} ${tk.place || ''}`,
+        owner: tk => tk.owner || '',
+        status: tk => tk.status || ''
+      });
+      const typeOptions = [
+        ...LOOKUP_OPTIONS.taskTypes,
+        ...LOOKUP_OPTIONS.places,
+        ...state.tasks.flatMap(tk => [tk.type, tk.place])
+      ];
+      const ownerOptions = [
+        ...LOOKUP_OPTIONS.taskOwners,
+        ...state.tasks.map(tk => tk.owner)
+      ];
+      const statusOptions = [
+        ...LOOKUP_OPTIONS.taskStatuses,
+        ...state.tasks.map(tk => tk.status)
+      ];
       return `
         ${headerHtml('calendar-clock', 'Munkanaptár', 'Ütemezett feladatok, határidők, felelősök és csúszásfigyelés', `
           <button onclick="openTaskModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
@@ -968,12 +1090,12 @@
           <table class="w-full text-base text-left">
             <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3.5 text-[13px]">Határidő</th>
-                <th class="px-4 py-3.5 text-[13px]">Feladat / Növény</th>
-                <th class="px-4 py-3.5 text-[13px]">Típus / Hely</th>
-                <th class="px-4 py-3.5 text-[13px]">Felelős</th>
-                <th class="px-4 py-3.5 text-[13px]">Státusz</th>
-                <th class="px-4 py-3.5 text-[13px] text-right">Műveletek</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Határidő</div>${columnFilterInput('tasks', 'date', 'Dátum…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Feladat / Növény</div>${columnFilterInput('tasks', 'task', 'Keresés…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Típus / Hely</div>${columnFilterSelect('tasks', 'type', typeOptions, 'Típus, hely…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Felelős</div>${columnFilterSelect('tasks', 'owner', ownerOptions, 'Felelős…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Státusz</div>${columnFilterSelect('tasks', 'status', statusOptions, 'Státusz…')}</th>
+                <th class="px-4 py-3.5 text-[13px] text-right align-top">Műveletek</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
@@ -1069,6 +1191,22 @@
     }
 
     function renderPropagation() {
+      const filtered = filterAndRankRows(state.propagation, 'propagation', {
+        date: r => `${fmtDateDot(r.startDate || '')} ${r.startDate || ''}`,
+        batch: r => `${r.id} ${getPlant(r.plantId).nameHu} ${r.note || ''}`,
+        method: r => `${r.method || ''} ${r.place || ''}`,
+        qty: r => `${r.startQty || 0} ${r.wasteQty || 0}`,
+        status: r => r.status || ''
+      });
+      const methodOptions = [
+        ...LOOKUP_OPTIONS.propagationMethods,
+        ...LOOKUP_OPTIONS.places,
+        ...state.propagation.flatMap(r => [r.method, r.place])
+      ];
+      const statusOptions = [
+        ...LOOKUP_OPTIONS.batchStatuses,
+        ...state.propagation.map(r => r.status)
+      ];
       return `
         ${headerHtml('scissors', 'Szaporítási tételek', 'Magvetés, dugványozás, tőosztás és cserepezés követése · Egységes táblázatos nézet', `
           <button onclick="openPropagationModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
@@ -1079,31 +1217,30 @@
           <table class="w-full text-base text-left">
             <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3.5 text-[13px]">Kezdés</th>
-                <th class="px-4 py-3.5 text-[13px]">Tétel / Növény</th>
-                <th class="px-4 py-3.5 text-[13px]">Mód / Hely</th>
-                <th class="px-4 py-3.5 text-[13px] text-right">Indított / Selejt</th>
-                <th class="px-4 py-3.5 text-[13px]">Státusz</th>
-                <th class="px-4 py-3.5 text-[13px] text-right">Műveletek</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Kezdés</div>${columnFilterInput('propagation', 'date', 'Dátum…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Tétel / Növény</div>${columnFilterInput('propagation', 'batch', 'Tétel, növény…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Mód / Hely</div>${columnFilterSelect('propagation', 'method', methodOptions, 'Mód, hely…')}</th>
+                <th class="px-4 py-3.5 text-[13px] text-right align-top"><div>Indított / Selejt</div>${columnFilterInput('propagation', 'qty', 'Db…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Státusz</div>${columnFilterSelect('propagation', 'status', statusOptions, 'Státusz…')}</th>
+                <th class="px-4 py-3.5 text-[13px] text-right align-top">Műveletek</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${state.propagation.length ? state.propagation.map(r => `
-                <tr>
-                  <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(fmtDateDot(r.startDate || '-'))}</td>
-                  <td class="px-4 py-4">
-                    <div class="font-mono text-xs text-slate-500">${esc(r.id)}</div>
-                    <div class="font-semibold text-base text-slate-900">${esc(getPlant(r.plantId).nameHu)}</div>
-                    ${r.note ? `<div class="text-xs text-slate-500 mt-0.5">${esc(r.note)}</div>` : ''}
-                  </td>
-                  <td class="px-4 py-4 text-sm"><div>${esc(r.method || '-')}</div><div class="text-slate-500">${esc(r.place || '-')}</div></td>
-                  <td class="px-4 py-4 text-sm text-right tabular-nums whitespace-nowrap">${Number(r.startQty || 0).toLocaleString('hu-HU')} / <span class="text-red-600 font-semibold">-${Number(r.wasteQty || 0).toLocaleString('hu-HU')}</span></td>
-                  <td class="px-4 py-4 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(r.status || 'Tervezett')}</span></td>
-                  <td class="px-4 py-4 text-right whitespace-nowrap">
-                    <button onclick="openPropagationModal('${r.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
-                    <button onclick="deletePropagation('${r.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                  </td>
-                </tr>
+              ${filtered.length ? filtered.map(r => `
+                  <tr>
+                    <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(fmtDateDot(r.startDate || ''))}</td>
+                    <td class="px-4 py-4">
+                      <div class="font-semibold text-base text-slate-900">${esc(getPlant(r.plantId).nameHu)}</div>
+                      <div class="text-xs text-slate-500"><span class="font-mono">${esc(r.id)}</span>${r.note ? ' · ' + esc(r.note) : ''}</div>
+                    </td>
+                    <td class="px-4 py-4 text-sm"><div>${esc(r.method || '-')}</div><div class="text-slate-500">${esc(r.place || '-')}</div></td>
+                    <td class="px-4 py-4 text-sm text-right tabular-nums whitespace-nowrap">${Number(r.startQty || 0).toLocaleString('hu-HU')} / <span class="text-red-600 font-semibold">-${Number(r.wasteQty || 0).toLocaleString('hu-HU')}</span></td>
+                    <td class="px-4 py-4 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(r.status || 'Tervezett')}</span></td>
+                    <td class="px-4 py-4 text-right whitespace-nowrap">
+                      <button onclick="openPropagationModal('${r.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                      <button onclick="deletePropagation('${r.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    </td>
+                  </tr>
               `).join('') : `
                 <tr><td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">Nincs még szaporítási tétel rögzítve.</td></tr>
               `}
@@ -1160,6 +1297,23 @@
     }
 
     function renderGrowing() {
+      const filtered = filterAndRankRows(state.growing, 'growing', {
+        date: g => `${fmtDateDot(g.purchaseDate || g.repotDate || '')} ${g.purchaseDate || g.repotDate || ''}`,
+        batch: g => `${g.id} ${getPlant(g.plantId).nameHu}`,
+        source: g => `${g.source || ''} ${g.place || ''}`,
+        pot: g => `${g.startPot || ''} ${g.targetPot || ''}`,
+        qty: g => `${g.receivedQty || 0} ${g.wasteQty || 0}`,
+        status: g => g.status || ''
+      });
+      const sourceOptions = [
+        ...LOOKUP_OPTIONS.growingSources,
+        ...LOOKUP_OPTIONS.places,
+        ...state.growing.flatMap(g => [g.source, g.place])
+      ];
+      const statusOptions = [
+        ...LOOKUP_OPTIONS.batchStatuses,
+        ...state.growing.map(g => g.status)
+      ];
       return `
         ${headerHtml('flower-2', 'Továbbnevelés', 'Beérkezett cserepes és size I tételek továbbnevelése, edzése és selejtje · Egységes táblázatos nézet', `
           <button onclick="openGrowingModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
@@ -1170,29 +1324,32 @@
           <table class="w-full text-base text-left">
             <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3.5 text-[13px]">Beérkezés</th>
-                <th class="px-4 py-3.5 text-[13px]">Tétel / Növény</th>
-                <th class="px-4 py-3.5 text-[13px]">Forrás / Hely</th>
-                <th class="px-4 py-3.5 text-[13px]">Cserép</th>
-                <th class="px-4 py-3.5 text-[13px] text-right">Beérkezett / Selejt</th>
-                <th class="px-4 py-3.5 text-[13px]">Státusz</th>
-                <th class="px-4 py-3.5 text-[13px] text-right">Műveletek</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Beérkezés</div>${columnFilterInput('growing', 'date', 'Dátum…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Tétel / Növény</div>${columnFilterInput('growing', 'batch', 'Tétel, növény…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Forrás / Hely</div>${columnFilterSelect('growing', 'source', sourceOptions, 'Forrás, hely…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Cserép</div>${columnFilterInput('growing', 'pot', 'Cm…')}</th>
+                <th class="px-4 py-3.5 text-[13px] text-right align-top"><div>Beérkezett / Selejt</div>${columnFilterInput('growing', 'qty', 'Db…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Státusz</div>${columnFilterSelect('growing', 'status', statusOptions, 'Státusz…')}</th>
+                <th class="px-4 py-3.5 text-[13px] text-right align-top">Műveletek</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${state.growing.length ? state.growing.map(g => `
-                <tr>
-                  <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(fmtDateDot(g.purchaseDate || g.repotDate || '-'))}</td>
-                  <td class="px-4 py-4"><div class="font-mono text-xs text-slate-500">${esc(g.id)}</div><div class="font-semibold text-base">${esc(getPlant(g.plantId).nameHu)}</div></td>
-                  <td class="px-4 py-4 text-sm"><div>${esc(g.source)}</div><div class="text-slate-500">${esc(g.place)}</div></td>
-                  <td class="px-4 py-4 text-sm tabular-nums whitespace-nowrap">${esc(g.startPot)} → ${esc(g.targetPot)} cm</td>
-                  <td class="px-4 py-4 text-sm text-right tabular-nums whitespace-nowrap">${g.receivedQty} / <span class="text-red-600 font-semibold">-${g.wasteQty}</span></td>
-                  <td class="px-4 py-4 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(g.status)}</span></td>
-                  <td class="px-4 py-4 text-right whitespace-nowrap">
-                    <button onclick="openGrowingModal('${g.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
-                    <button onclick="deleteGrowing('${g.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                  </td>
-                </tr>
+              ${filtered.length ? filtered.map(g => `
+                  <tr>
+                    <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(fmtDateDot(g.purchaseDate || g.repotDate || ''))}</td>
+                    <td class="px-4 py-4">
+                      <div class="font-semibold text-base text-slate-900">${esc(getPlant(g.plantId).nameHu)}</div>
+                      <div class="text-xs text-slate-500"><span class="font-mono">${esc(g.id)}</span>${g.note ? ' · ' + esc(g.note) : ''}</div>
+                    </td>
+                    <td class="px-4 py-4 text-sm"><div>${esc(g.source || '-')}</div><div class="text-slate-500">${esc(g.place || '-')}</div></td>
+                    <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(g.startPot || '-')} → ${esc(g.targetPot || '-')} cm</td>
+                    <td class="px-4 py-4 text-sm text-right tabular-nums whitespace-nowrap">${Number(g.receivedQty || 0).toLocaleString('hu-HU')} / <span class="text-red-600 font-semibold">-${Number(g.wasteQty || 0).toLocaleString('hu-HU')}</span></td>
+                    <td class="px-4 py-4 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(g.status || 'Tervezett')}</span></td>
+                    <td class="px-4 py-4 text-right whitespace-nowrap">
+                      <button onclick="openGrowingModal('${g.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                      <button onclick="deleteGrowing('${g.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    </td>
+                  </tr>
               `).join('') : `
                 <tr>
                   <td colspan="7" class="px-4 py-8 text-center text-sm text-slate-500">Nincs még továbbnevelési tétel rögzítve.</td>
@@ -1253,21 +1410,20 @@
     }
 
     function renderProtection() {
-      const fDate = (state.protFilterDate || '').toLowerCase().trim();
-      const fPlant = (state.protFilterPlant || '').toLowerCase().trim();
-      const fProd = (state.protFilterProduct || '').toLowerCase().trim();
-
-      const rows = [...state.protection]
-        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
-        .filter(p => {
+      const sorted = [...state.protection].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      const rows = filterAndRankRows(sorted, 'protection', {
+        date: p => `${fmtDateDot(p.date)} ${p.date || ''}`,
+        plant: p => {
           const plant = getPlant(p.plantId);
-          const dateDot = fmtDateDot(p.date).toLowerCase();
-          const dateRaw = String(p.date || '').toLowerCase();
-          const dateOk = !fDate || dateDot.includes(fDate) || dateRaw.includes(fDate);
-          const plantOk = !fPlant || `${plant.id} ${plant.nameHu} ${plant.nameBot} ${p.issue || ''}`.toLowerCase().includes(fPlant);
-          const prodOk = !fProd || `${p.product || ''} ${p.active || ''} ${p.licenseNo || ''}`.toLowerCase().includes(fProd);
-          return dateOk && plantOk && prodOk;
-        });
+          return `${plant.id} ${plant.nameHu} ${plant.nameBot} ${p.issue || ''}`;
+        },
+        product: p => `${p.product || ''} ${p.active || ''} ${p.licenseNo || ''}`,
+        dose: p => `${p.dose || ''} ${p.doseUnit || ''}`,
+        next: p => {
+          const interval = Number(p.minInterval) || 14;
+          return `${fmtDateDot(addDaysIso(p.date, interval))} ${interval}`;
+        }
+      });
 
       return `
         ${headerHtml('shield-check', 'Növényvédelem (NÉBIH & 2027 szabályok)', 'Dátum szerinti napló · Legkorábbi ismétlési időpont hivatalos NÉBIH forrással', `
@@ -1279,20 +1435,11 @@
           <table class="w-full text-base text-left">
             <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3.5 text-[13px] align-top">
-                  <div>Dátum</div>
-                  <input type="text" value="${esc(state.protFilterDate)}" oninput="state.protFilterDate=this.value; render();" placeholder="2027.01.01…" class="mt-1.5 w-32 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case" />
-                </th>
-                <th class="px-4 py-3.5 text-[13px] align-top">
-                  <div>Növény / Károsító</div>
-                  <input type="text" value="${esc(state.protFilterPlant)}" oninput="state.protFilterPlant=this.value; render();" placeholder="Növénynév…" class="mt-1.5 w-full max-w-[220px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case" />
-                </th>
-                <th class="px-4 py-3.5 text-[13px] align-top">
-                  <div>Készítmény &amp; Hatóanyag</div>
-                  <input type="text" value="${esc(state.protFilterProduct)}" oninput="state.protFilterProduct=this.value; render();" placeholder="Anyag / hatóanyag…" class="mt-1.5 w-full max-w-[240px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case" />
-                </th>
-                <th class="px-4 py-3.5 text-[13px] align-top">Dózis</th>
-                <th class="px-4 py-3.5 text-[13px] align-top">Újból alkalmazható</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Dátum</div>${columnFilterInput('protection', 'date', '2027.01.01…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Növény / Károsító</div>${columnFilterInput('protection', 'plant', 'Növénynév…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Készítmény &amp; Hatóanyag</div>${columnFilterInput('protection', 'product', 'Anyag / hatóanyag…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Dózis</div>${columnFilterInput('protection', 'dose', 'Dózis…')}</th>
+                <th class="px-4 py-3.5 text-[13px] align-top"><div>Újból alkalmazható</div>${columnFilterInput('protection', 'next', 'Nap / dátum…')}</th>
                 <th class="px-4 py-3.5 text-[13px] text-right align-top">Műveletek</th>
               </tr>
             </thead>
@@ -1503,7 +1650,8 @@
     let areaName = '';
     function pickList() {
       return products
-        .concat(SPRAY_PRESETS.filter(x => x.name.startsWith('Káliszappan')).map(x => ({ name: x.name, dose: x.dose, unit: x.unit })));
+        .concat(SPRAY_PRESETS.filter(x => x.name.startsWith('Káliszappan')).map(x => ({ name: x.name, dose: x.dose, unit: x.unit })))
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'hu', { sensitivity: 'base' }));
     }
     function pickSelect(onchange) {
       return `<select onchange="${onchange}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
@@ -1551,6 +1699,7 @@
     ];
     const LEVEL_NAMES = ['Enyhe / megelőző', 'Fertőzött', 'Extrém fertőzött'];
     let dSel = 0, dLevel = 1, dWater = 10;
+    let dPicked = false;
     products.forEach(p => {
       if (p.unit === 'kg/ha' || p.unit === 'l/ha') { p.dose = String(Number(p.dose) * 10); p.unit = p.unit === 'kg/ha' ? 'g / 10 L' : 'ml / 10 L'; }
     });
@@ -1563,13 +1712,69 @@
           const per10 = u === '%' ? d * 100 : u.endsWith('/ 1 L') ? d * 10 : d;
           return { name: p.name, target: p.pest || '', unit: u.startsWith('g') ? 'g' : 'ml', levels: [per10, per10, per10], src: 'S' };
         });
-      return DOSE_TABLE.concat(extra);
+      return DOSE_TABLE.concat(extra)
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'hu', { sensitivity: 'base' }));
     }
     function useProduct(i) {
       const p = products[i], list = doseEntries();
       const k = list.findIndex(d => d.name.toLowerCase().startsWith(p.name.toLowerCase().split(' ')[0].slice(0, 7)));
-      if (k > -1) dSel = k;
+      if (k > -1) { dSel = k; dPicked = true; state.calcProductName = list[k].name; }
       render();
+    }
+    function findDoseIndex(query) {
+      const list = doseEntries();
+      const q = String(query || '').trim().toLowerCase();
+      if (!q) return -1;
+      const exact = list.findIndex(d => d.name.toLowerCase() === q);
+      if (exact > -1) return exact;
+      const starts = list.findIndex(d => d.name.toLowerCase().startsWith(q));
+      if (starts > -1) return starts;
+      return list.findIndex(d => d.name.toLowerCase().includes(q));
+    }
+    function onDoseInput(val) {
+      state.calcProductName = val;
+      const listEl = document.getElementById('dose-suggest-list');
+      const list = doseEntries();
+      const q = String(val || '').trim().toLowerCase();
+      const matches = q
+        ? list.map((d, i) => ({ d, i })).filter(({ d }) => d.name.toLowerCase().includes(q) || (d.target || '').toLowerCase().includes(q))
+        : list.map((d, i) => ({ d, i }));
+      if (!listEl) return;
+      listEl.innerHTML = matches.length
+        ? matches.map(({ d, i }) => `<button type="button" onmousedown="event.preventDefault(); selectDoseEntry(${i});" class="w-full text-left px-3.5 py-2 text-sm hover:bg-emerald-50 flex items-center justify-between gap-2 border-b border-slate-100 last:border-b-0"><span class="font-semibold text-slate-900">${esc(d.name)}</span><span class="text-xs text-slate-500 truncate">${esc(d.target || '')}</span></button>`).join('')
+        : `<div class="px-3.5 py-2 text-xs text-slate-500">Nincs egyező szer a listában.</div>`;
+      listEl.classList.remove('hidden');
+    }
+    function selectDoseEntry(idx) {
+      const list = doseEntries();
+      if (idx < 0 || idx >= list.length) return;
+      dSel = idx;
+      dPicked = true;
+      state.calcProductName = list[idx].name;
+      render();
+    }
+    function onDoseKeydown(ev) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        const idx = findDoseIndex(ev.target.value);
+        if (idx > -1) {
+          selectDoseEntry(idx);
+        }
+      } else if (ev.key === 'Escape') {
+        const listEl = document.getElementById('dose-suggest-list');
+        if (listEl) listEl.classList.add('hidden');
+      }
+    }
+    function toggleDoseDropdown() {
+      const inputEl = document.getElementById('dose-search-input');
+      const listEl = document.getElementById('dose-suggest-list');
+      if (!listEl) return;
+      if (!listEl.classList.contains('hidden')) {
+        listEl.classList.add('hidden');
+        return;
+      }
+      if (inputEl) inputEl.focus();
+      onDoseInput(inputEl ? inputEl.value : '');
     }
     function fmtAmt(x, unit) {
       if (x >= 1000) return (x / 1000).toLocaleString('hu-HU', { maximumFractionDigits: 2 }) + ' ' + (unit === 'g' ? 'kg' : 'l');
@@ -1578,27 +1783,33 @@
     function dosePanel() {
       const list = doseEntries();
       if (dSel >= list.length) dSel = 0;
-      const e = list[dSel], w = Math.max(0, Number(dWater) || 0);
-      const amt = e.levels[dLevel] * w / 10;
+      const e = dPicked ? list[dSel] : null;
+      const w = Math.max(0, Number(dWater) || 0);
+      const amt = e ? e.levels[dLevel] * w / 10 : 0;
       const inp = 'px-3 py-2 rounded-xl border border-slate-300 bg-white';
-      const srcText = e.src === 'D' ? 'Dísznövényre megadott adag.' : e.src === 'H' ? 'Házikerti adag a termék leírása szerint. A dísznövényen való használatot a címkén ellenőrizd.' : 'A saját szerlistádban megadott adag.';
+      const srcText = !e ? '' : e.src === 'D' ? 'Dísznövényre megadott adag.' : e.src === 'H' ? 'Házikerti adag a termék leírása szerint. A dísznövényen való használatot a címkén ellenőrizd.' : 'A saját szerlistádban megadott adag.';
+      const sortedLevels = [...LEVEL_NAMES.map((name, idx) => ({ name, idx }))].sort((a, b) => a.name.localeCompare(b.name, 'hu', { sensitivity: 'base' }));
       return `
       <div class="bg-white rounded-2xl border border-slate-200 p-5 mb-6">
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div class="space-y-4">
-            <div>
+            <div class="relative">
               <label class="block text-sm font-bold mb-1">Szer</label>
-              <select onchange="dSel=Number(this.value); render()" class="${inp} w-full font-semibold">
-                ${list.map((d, i) => `<option value="${i}" ${i === dSel ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
-              </select>
-              <p class="text-xs text-slate-600 mt-1">${esc(e.target)}. ${srcText}</p>
+              <div class="relative flex items-center">
+                <input id="dose-search-input" type="text" autocomplete="off" value="${esc(state.calcProductName || '')}" placeholder="Kattints vagy kezdj el gépelni…" onfocus="onDoseInput(this.value)" oninput="onDoseInput(this.value)" onkeydown="onDoseKeydown(event)" onblur="setTimeout(() => { const el = document.getElementById('dose-suggest-list'); if (el) el.classList.add('hidden'); }, 150)" class="${inp} w-full pr-10 font-semibold" />
+                <button type="button" tabindex="-1" aria-label="Szerlista lenyitása" onmousedown="event.preventDefault(); toggleDoseDropdown();" class="absolute right-2 p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100">
+                  <i data-lucide="chevron-down" class="w-4 h-4"></i>
+                </button>
+              </div>
+              <div id="dose-suggest-list" class="hidden absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-xl border border-slate-300 bg-white shadow-lg"></div>
+              ${e ? `<p class="text-xs text-slate-600 mt-1">${esc(e.target)}. ${srcText}</p>` : '<p class="text-xs text-slate-500 mt-1">Nyisd le a nyíllal, vagy kezdj el gépelni, majd nyomj Entert.</p>'}
             </div>
             <div>
               <label class="block text-sm font-bold mb-1">Fertőzöttség</label>
               <div class="flex flex-wrap gap-2">
-                ${LEVEL_NAMES.map((n, i) => `<button onclick="dLevel=${i}; render()" class="px-3 py-2 rounded-xl border text-sm font-semibold ${i === dLevel ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white border-slate-300'}">${n}</button>`).join('')}
+                ${sortedLevels.map(({ name: n, idx: i }) => `<button onclick="dLevel=${i}; render()" class="px-3 py-2 rounded-xl border text-sm font-semibold ${i === dLevel ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white border-slate-300'}">${n}</button>`).join('')}
               </div>
-              <p class="text-xs text-slate-600 mt-1">${LEVEL_NAMES.map((n, i) => `${n}: <strong>${String(e.levels[i]).replace('.', ',')} ${e.unit} / 10 L</strong>`).join(' · ')}</p>
+              ${e ? `<p class="text-xs text-slate-600 mt-1">${LEVEL_NAMES.map((n, i) => `${n}: <strong>${String(e.levels[i]).replace('.', ',')} ${e.unit} / 10 L</strong>`).join(' · ')}</p>` : ''}
             </div>
             <div>
               <label class="block text-sm font-bold mb-1">Víz mennyisége (liter)</label>
@@ -1609,8 +1820,8 @@
             </div>
           </div>
           <div class="bg-emerald-950 text-white rounded-2xl p-6 flex flex-col justify-center">
-            <div class="text-sm text-emerald-200">${esc(e.name)} · ${LEVEL_NAMES[dLevel]}</div>
-            <div class="text-5xl font-extrabold mt-2">${fmtAmt(amt, e.unit)}</div>
+            <div class="text-sm text-emerald-200">${e ? `${esc(e.name)} · ${LEVEL_NAMES[dLevel]}` : 'Nincs kiválasztott szer'}</div>
+            <div class="text-5xl font-extrabold mt-2">${e ? fmtAmt(amt, e.unit) : '–'}</div>
             <div class="text-sm mt-2"><strong>${w} L</strong> vízhez</div>
             <div class="text-sm mt-1 text-emerald-200">Ennyi permetlé kb. ${Math.round(w * 10).toLocaleString('hu-HU')} m²-re elég (10 L / 100 m²).</div>
             <div class="text-xs mt-4 text-emerald-200">Az extrém fertőzött szint a megadott sáv felső határa. Afölé ne menj.</div>
@@ -1694,9 +1905,25 @@
 
     function renderInventory() {
       const dispatch = getDispatchStatus();
-      const filteredInventory = state.inventory.filter(i => {
+      const zoneFiltered = state.inventory.filter(i => {
         if (state.inventoryZoneFilter === 'all') return true;
         return getPlant(i.plantId).zone === state.inventoryZoneFilter;
+      });
+      const filteredInventory = filterAndRankRows(zoneFiltered, 'inventory', {
+        batch: i => `${i.batchId || ''} ${getPlant(i.plantId).nameHu}`,
+        pot: i => i.potType || '',
+        qty: i => `${i.startQty || 0} ${i.wasteQty || 0}`,
+        cost: i => `${i.baseUnitCost || 0} ${i.extraCostPerUnit || 0}`,
+        price: i => `${i.salePrice || 0}`,
+        profit: i => {
+          const sellable = Math.max(0, (i.startQty || 0) - (i.wasteQty || 0));
+          const unitTotal = (Number(i.baseUnitCost) || (i.potType === 'K2' ? 200 : 100)) + (Number(i.extraCostPerUnit) || 0);
+          return String(sellable * ((i.salePrice || 0) - unitTotal));
+        },
+        ship: i => {
+          const okShip = i.softLeaf ? dispatch.canShipSoftLeaf : dispatch.canShipStandard;
+          return okShip ? 'OK' : 'Stop';
+        }
       });
       return `
         ${headerHtml('wallet', 'Készlet és költség (2027 alap)', 'cs9: 100 Ft / K2: 200 Ft alap + külön vlies/fűtés/növényvédelem/kiesés · H–SZ / 28 °C postázás')}
@@ -1725,13 +1952,13 @@
           <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3.5">Tétel / Növény</th>
-                <th class="px-4 py-3.5">Cserép</th>
-                <th class="px-4 py-3.5 text-right">Indított / Selejt</th>
-                <th class="px-4 py-3.5 text-right">Alap + Külön költség</th>
-                <th class="px-4 py-3.5 text-right">Eladási ár</th>
-                <th class="px-4 py-3.5 text-right">Várható fedezet</th>
-                <th class="px-4 py-3.5">Postázhatóság</th>
+                <th class="px-4 py-3.5 align-top"><div>Tétel / Növény</div>${columnFilterInput('inventory', 'batch', 'Tétel, növény…')}</th>
+                <th class="px-4 py-3.5 align-top"><div>Cserép</div>${columnFilterInput('inventory', 'pot', 'Cserép…')}</th>
+                <th class="px-4 py-3.5 text-right align-top"><div>Indított / Selejt</div>${columnFilterInput('inventory', 'qty', 'Db…')}</th>
+                <th class="px-4 py-3.5 text-right align-top"><div>Alap + Külön költség</div>${columnFilterInput('inventory', 'cost', 'Ft…')}</th>
+                <th class="px-4 py-3.5 text-right align-top"><div>Eladási ár</div>${columnFilterInput('inventory', 'price', 'Ft…')}</th>
+                <th class="px-4 py-3.5 text-right align-top"><div>Várható fedezet</div>${columnFilterInput('inventory', 'profit', 'Ft…')}</th>
+                <th class="px-4 py-3.5 align-top"><div>Postázhatóság</div>${columnFilterInput('inventory', 'ship', 'OK / Stop…')}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
