@@ -397,6 +397,9 @@
       plantZoneFilter: 'all',
       taskStatusFilter: 'all',
       inventoryZoneFilter: 'all',
+      protFilterDate: '',
+      protFilterPlant: '',
+      protFilterProduct: '',
       lossScenario: 10,
       dispatchTempC: 22,
       dispatchDay: 'Hétfő',
@@ -605,6 +608,15 @@
     const uid = (prefix) => `${prefix}-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`;
     const getPlant = (id) => state.plants.find(p => p.id === id) || { id: id || '-', nameHu: 'Ismeretlen', nameBot: '', readyDays: 120 };
     const plantOptionsHtml = (selectedId) => state.plants.map(p => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.id)} – ${esc(p.nameHu)}</option>`).join('');
+
+    function ggOf(plant) {
+      if (!plant) return 0;
+      const explicit = Number(plant.ggQty);
+      if (Number.isFinite(explicit) && explicit > 0) return Math.min(explicit, Number(plant.qty) || explicit);
+      const sup = String(plant.supplier || '').toLowerCase();
+      if (sup === 'greengarden') return Number(plant.qty) || 0;
+      return 0;
+    }
 
     function headerHtml(icon, title, subtitle, actionsHtml = '') {
       return `
@@ -964,21 +976,21 @@
 
     function openPropagationModal(id = null) {
       const r = id ? state.propagation.find(x => x.id === id) : {
-        id: uid('T'), plantId: state.plants[0]?.id || '', method: LOOKUP_OPTIONS.propagationMethods[0], place: LOOKUP_OPTIONS.places[1],
-        startDate: '2027-02-01', startQty: 100, germStart: '', germEnd: '', emergedQty: 90,
-        prickDate: '', repot1Date: '', repot2Date: '', plannedReadyDate: '', actualReadyDate: '', wasteQty: 0, status: 'Tervezett', note: ''
+        id: uid('T'), plantId: state.plants[0]?.id || '', method: LOOKUP_OPTIONS.propagationMethods[0],
+        place: LOOKUP_OPTIONS.places[0], startDate: '2027-02-15', startQty: 200, emergedQty: 180,
+        wasteQty: 20, status: LOOKUP_OPTIONS.batchStatuses[0], note: ''
       };
-      openModal(id ? `Tétel szerkesztése (${r.id})` : 'Új szaporítási tétel', `
+      openModal(id ? `Szaporítási tétel szerkesztése (${r.id})` : 'Új szaporítási tétel', `
         <form onsubmit="savePropagationForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
           <div><label class="block text-xs font-semibold mb-1">Tétel ID</label><input name="id" required value="${esc(r.id)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono" /></div>
           <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(r.plantId)}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Mód</label><select name="method" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.propagationMethods, r.method)}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Hely</label><select name="place" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.places, r.place)}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Indított db</label><input type="number" name="startQty" value="${r.startQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Kikelt / megeredt db</label><input type="number" name="emergedQty" value="${r.emergedQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Kikelt / megmaradt db</label><input type="number" name="emergedQty" value="${r.emergedQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div><label class="block text-xs font-semibold mb-1">Selejt db</label><input type="number" name="wasteQty" value="${r.wasteQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.batchStatuses, r.status)}</select></div>
-          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Megjegyzés</label><textarea name="note" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-300">${esc(r.note)}</textarea></div>
+          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Megjegyzés</label><textarea name="note" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-300">${esc(r.note || '')}</textarea></div>
           <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
             <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
@@ -997,7 +1009,7 @@
       } else {
         state.propagation.unshift(obj);
       }
-      saveState(); closeModal(); render(); showToast('Tétel elmentve!');
+      saveState(); closeModal(); render(); showToast('Szaporítási tétel elmentve!');
     }
 
     function deletePropagation(id) {
@@ -1009,41 +1021,49 @@
 
     function renderGrowing() {
       return `
-        ${headerHtml('flower-2', 'Továbbnevelés (Fiatal növény)', 'Beérkező Szirom cs9 és Greengarden 11–13 cm tételek továbbnevelése', `
+        ${headerHtml('flower-2', 'Továbbnevelés', 'Beérkezett cserepes és size I tételek továbbnevelése, edzése és selejtje', `
           <button onclick="openGrowingModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
-            <i data-lucide="plus" class="w-4 h-4"></i> Új továbbnevelés
+            <i data-lucide="plus" class="w-4 h-4"></i> Új továbbnevelési tétel
           </button>
         `)}
-        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          ${state.growing.map(g => `
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-              <div class="flex items-start justify-between gap-2 mb-2">
-                <div>
-                  <div class="font-mono text-xs text-slate-500">${esc(g.id)} · ${esc(g.source)}</div>
-                  <h3 class="font-bold text-slate-900">${esc(getPlant(g.plantId).nameHu)}</h3>
-                </div>
-                <div class="flex gap-1">
-                  <button onclick="openGrowingModal('${g.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
-                  <button onclick="deleteGrowing('${g.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                </div>
-              </div>
-              <div class="text-xs text-slate-700 space-y-1">
-                <div><strong>Mennyiség:</strong> ${g.receivedQty} db (selejt: -${g.wasteQty}) · <strong>Cserép:</strong> ${g.startPot} → ${g.targetPot} cm</div>
-                <div><strong>Hely / Közeg:</strong> ${esc(g.place)} · ${esc(g.medium)}</div>
-                <div><strong>Védelem:</strong> ${esc(g.winterProtection || '-')} · <strong>Státusz:</strong> ${esc(g.status)}</div>
-              </div>
-            </div>
-          `).join('')}
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+              <tr>
+                <th class="px-4 py-3.5">Tétel / Növény</th>
+                <th class="px-4 py-3.5">Forrás / Hely</th>
+                <th class="px-4 py-3.5">Cserép</th>
+                <th class="px-4 py-3.5 text-right">Beérkezett / Selejt</th>
+                <th class="px-4 py-3.5">Státusz</th>
+                <th class="px-4 py-3.5 text-right">Műveletek</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${state.growing.map(g => `
+                <tr>
+                  <td class="px-4 py-3.5"><div class="font-mono text-xs text-slate-500">${esc(g.id)}</div><div class="font-semibold">${esc(getPlant(g.plantId).nameHu)}</div></td>
+                  <td class="px-4 py-3.5 text-xs"><div>${esc(g.source)}</div><div class="text-slate-500">${esc(g.place)}</div></td>
+                  <td class="px-4 py-3.5 text-xs tabular-nums">${esc(g.startPot)} → ${esc(g.targetPot)} cm</td>
+                  <td class="px-4 py-3.5 text-right tabular-nums">${g.receivedQty} / <span class="text-red-600">-${g.wasteQty}</span></td>
+                  <td class="px-4 py-3.5"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(g.status)}</span></td>
+                  <td class="px-4 py-3.5 text-right whitespace-nowrap">
+                    <button onclick="openGrowingModal('${g.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                    <button onclick="deleteGrowing('${g.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
         </div>
       `;
     }
 
     function openGrowingModal(id = null) {
       const g = id ? state.growing.find(x => x.id === id) : {
-        id: uid('TN'), plantId: state.plants[0]?.id || '', source: LOOKUP_OPTIONS.growingSources[1], purchaseDate: '2027-01-27',
-        receivedQty: 100, condition: 'Nyugalmi', startPot: 11, targetPot: 13, repotDate: '', medium: LOOKUP_OPTIONS.media[0], place: LOOKUP_OPTIONS.places[1],
-        acclimationDate: '', rootCheckDate: '', nextRepotDate: '', nutrient: '', pinchDate: '', winterProtection: 'Vlies',
-        wasteQty: 0, plannedReadyDate: '', actualReadyDate: '', status: 'Folyamatban', note: ''
+        id: uid('TN'), plantId: state.plants[0]?.id || '', source: LOOKUP_OPTIONS.growingSources[0],
+        purchaseDate: '2027-02-15', receivedQty: 200, startPot: 9, targetPot: 12,
+        repotDate: '2027-02-16', medium: LOOKUP_OPTIONS.media[0], place: LOOKUP_OPTIONS.places[0],
+        wasteQty: 0, plannedReadyDate: '2027-05-15', status: LOOKUP_OPTIONS.batchStatuses[0], note: ''
       };
       openModal(id ? `Továbbnevelés szerkesztése (${g.id})` : 'Új továbbnevelési tétel', `
         <form onsubmit="saveGrowingForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
@@ -1051,12 +1071,11 @@
           <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(g.plantId)}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Forrás</label><select name="source" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.growingSources, g.source)}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Hely</label><select name="place" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.places, g.place)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Kiinduló cserépméret</label><select name="startPot" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.potNumSizes, g.startPot, v => v === 20 ? 'K2 (2 L)' : v + ' cm')}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Cél cserépméret</label><select name="targetPot" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.potNumSizes, g.targetPot, v => v === 20 ? 'K2 (2 L)' : v + ' cm')}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Beérkezett db</label><input type="number" name="receivedQty" value="${g.receivedQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div><label class="block text-xs font-semibold mb-1">Selejt db</label><input type="number" name="wasteQty" value="${g.wasteQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Közeg</label><select name="medium" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.media, g.medium)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Cserép (cm)</label><div class="flex gap-2"><input type="number" name="startPot" value="${g.startPot}" class="w-1/2 px-3 py-2 rounded-xl border border-slate-300" /><input type="number" name="targetPot" value="${g.targetPot}" class="w-1/2 px-3 py-2 rounded-xl border border-slate-300" /></div></div>
           <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.batchStatuses, g.status)}</select></div>
+          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Megjegyzés</label><textarea name="note" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-300">${esc(g.note || '')}</textarea></div>
           <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
             <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
@@ -1086,34 +1105,39 @@
     }
 
     function renderTasks() {
+      const filtered = state.tasks.filter(t => state.taskStatusFilter === 'all' || t.status === state.taskStatusFilter);
       return `
-        ${headerHtml('calendar-clock', 'Munkanaptár', 'Feladatok, prioritások és automatikus késésszámítás', `
+        ${headerHtml('calendar-clock', 'Munkanaptár', 'Ütemezett kertészeti feladatok, felelősök és csúszásfigyelés', `
           <button onclick="openTaskModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
             <i data-lucide="plus" class="w-4 h-4"></i> Új feladat
           </button>
         `)}
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 mb-6 shadow-sm flex flex-wrap gap-2">
+          ${['all', ...LOOKUP_OPTIONS.taskStatuses].map(st => `
+            <button onclick="state.taskStatusFilter='${st}'; render();" class="px-3 py-1.5 rounded-xl text-xs font-semibold border ${state.taskStatusFilter === st ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200'}">${st === 'all' ? 'Összes' : st}</button>
+          `).join('')}
+        </div>
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
           <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3.5">Feladat</th>
                 <th class="px-4 py-3.5">Határidő</th>
-                <th class="px-4 py-3.5">Késés</th>
+                <th class="px-4 py-3.5">Feladat / Növény</th>
+                <th class="px-4 py-3.5">Felelős</th>
                 <th class="px-4 py-3.5">Státusz</th>
                 <th class="px-4 py-3.5 text-right">Műveletek</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${state.tasks.map(t => {
+              ${filtered.map(t => {
                 const delay = calcDelayDays(t.plannedDate, t.doneDate, t.status);
                 return `
-                  <tr class="${t.status !== 'Kész' && delay > 0 ? 'bg-red-50/40' : ''}">
-                    <td class="px-4 py-3.5"><div class="font-semibold">${esc(t.description)}</div><div class="text-xs text-slate-500">${esc(getPlant(t.plantId).nameHu)} · ${esc(t.owner || '-')}</div></td>
-                    <td class="px-4 py-3.5 font-mono text-xs">${esc(t.plannedDate)}</td>
-                    <td class="px-4 py-3.5 text-xs font-bold ${delay > 0 ? 'text-red-700' : 'text-slate-500'}">${delay > 0 ? delay + ' nap' : '-'}</td>
+                  <tr>
+                    <td class="px-4 py-3.5 font-mono text-xs whitespace-nowrap">${esc(t.plannedDate || '-')} ${delay > 0 && t.status !== 'Kész' ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-bold">+${delay}d</span>` : ''}</td>
+                    <td class="px-4 py-3.5"><div class="font-semibold">${esc(t.description)}</div><div class="text-xs text-slate-500">${esc(getPlant(t.plantId).nameHu)} · ${esc(t.type)}</div></td>
+                    <td class="px-4 py-3.5 text-xs">${esc(t.owner)}</td>
                     <td class="px-4 py-3.5"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">${esc(t.status)}</span></td>
                     <td class="px-4 py-3.5 text-right whitespace-nowrap">
-                      ${t.status !== 'Kész' ? `<button onclick="markTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold mr-1">Kész</button>` : ''}
                       <button onclick="openTaskModal('${t.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
                       <button onclick="deleteTask('${t.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                     </td>
@@ -1126,27 +1150,21 @@
       `;
     }
 
-    function markTaskDone(id) {
-      const t = state.tasks.find(x => x.id === id);
-      if (t) { t.status = 'Kész'; t.doneDate = new Date().toISOString().slice(0, 10); saveState(); render(); showToast('Feladat készre jelölve!'); }
-    }
-
     function openTaskModal(id = null) {
       const t = id ? state.tasks.find(x => x.id === id) : {
-        id: uid('F'), batchId: '', plantId: state.plants[0]?.id || '', type: LOOKUP_OPTIONS.taskTypes[3],
-        description: '', plannedDate: '2027-02-01', doneDate: '', owner: LOOKUP_OPTIONS.taskOwners[0], place: LOOKUP_OPTIONS.places[1], priority: 'Normál', status: 'Nyitott'
+        id: uid('F'), batchId: '', plantId: state.plants[0]?.id || '', type: LOOKUP_OPTIONS.taskTypes[0],
+        description: '', plannedDate: '2027-02-20', doneDate: '', owner: LOOKUP_OPTIONS.taskOwners[0],
+        place: LOOKUP_OPTIONS.places[0], priority: 'Normál', status: 'Nyitott'
       };
       openModal(id ? `Feladat szerkesztése (${t.id})` : 'Új feladat', `
         <form onsubmit="saveTaskForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-          <div><label class="block text-xs font-semibold mb-1">Feladat ID</label><input name="id" required value="${esc(t.id)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Határidő</label><input type="date" name="plannedDate" value="${esc(t.plannedDate)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(t.plantId)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Feladat típusa</label><select name="type" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskTypes, t.type)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Helyszín</label><select name="place" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.places, t.place)}</select></div>
-          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Leírás</label><input name="description" required value="${esc(t.description)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Határidő</label><input type="date" name="plannedDate" required value="${esc(t.plannedDate)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Típus</label><select name="type" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskTypes, t.type)}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Felelős</label><select name="owner" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskOwners, t.owner)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Prioritás</label><select name="priority" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.priorities, t.priority)}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskStatuses, t.status)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Prioritás</label><select name="priority" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.priorities, t.priority)}</select></div>
+          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Leírás</label><input name="description" required value="${esc(t.description)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
             <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
@@ -1162,6 +1180,7 @@
         const idx = state.tasks.findIndex(x => x.id === oldId);
         if (idx > -1) state.tasks[idx] = { ...state.tasks[idx], ...obj };
       } else {
+        obj.id = uid('F');
         state.tasks.unshift(obj);
       }
       saveState(); closeModal(); render(); showToast('Feladat elmentve!');
@@ -1174,74 +1193,131 @@
       });
     }
 
+    function addDaysIso(isoDate, days) {
+      if (!isoDate) return '-';
+      const d = new Date(isoDate + 'T00:00:00');
+      if (Number.isNaN(d.getTime())) return '-';
+      d.setDate(d.getDate() + (Number(days) || 0));
+      return d.toISOString().slice(0, 10);
+    }
+
+    function fmtDateDot(isoDate) {
+      if (!isoDate || isoDate === '-') return '-';
+      const clean = String(isoDate).trim().slice(0, 10).replace(/-/g, '.');
+      return clean;
+    }
+
     function renderProtection() {
-      const catalog = getProtectionCatalog();
-      const RETREAT_RULES = [
-        { match: 'switch', intervalDays: 10, maxTreat: 2, source: 'NÉBIH / Syngenta engedélyokirat (04.2/4327-1/2015, mód. 2026)' },
-        { match: 'amistar', intervalDays: 14, maxTreat: 2, source: 'NÉBIH / Syngenta engedélyokirat (Amistar)' },
-        { match: 'thiovit', intervalDays: 10, maxTreat: 4, source: 'NÉBIH engedélyokirat (04.2/2705-1/2014 – címke szerint)' },
-        { match: 'mospilan', intervalDays: 14, maxTreat: 2, source: 'NÉBIH engedélyokirat (acetamiprid mód. 2025.08.19.)' },
-        { match: 'difeno', intervalDays: 14, maxTreat: 2, source: 'NÉBIH engedélyokirat / címke szerint' },
-        { match: 'káliszappan', intervalDays: 7, maxTreat: 3, source: 'NÉBIH / gyártói címke (biológiai lemosás)' }
-      ];
-      const getRetreatInfo = (p) => {
-        const hay = `${p.product || ''} ${p.active || ''}`.toLowerCase();
-        const rule = RETREAT_RULES.find(r => hay.includes(r.match));
-        const days = rule ? rule.intervalDays : (Number(p.minInterval) || 10);
-        const maxT = rule ? rule.maxTreat : (Number(p.maxTreat) || 2);
-        const source = rule ? rule.source : 'NÉBIH engedélykereső (hivatalos okiratban ellenőrizendő)';
-        let nextDate = '';
-        if (p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date)) {
-          const d = new Date(p.date + 'T00:00:00');
-          d.setDate(d.getDate() + days);
-          nextDate = d.toISOString().slice(0, 10);
-        }
-        return { days, maxT, nextDate, source };
-      };
-      const sorted = [...state.protection].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      const fDate = (state.protFilterDate || '').toLowerCase().trim();
+      const fPlant = (state.protFilterPlant || '').toLowerCase().trim();
+      const fProduct = (state.protFilterProduct || '').toLowerCase().trim();
+
+      const filtered = state.protection.filter(p => {
+        const plantName = `${getPlant(p.plantId).nameHu || ''} ${p.issue || ''}`.toLowerCase();
+        const prodName = `${p.product || ''} ${p.active || ''}`.toLowerCase();
+        const rawDate = String(p.date || '').toLowerCase();
+        const dotDate = fmtDateDot(p.date).toLowerCase();
+        return (!fDate || rawDate.includes(fDate) || dotDate.includes(fDate))
+          && (!fPlant || plantName.includes(fPlant))
+          && (!fProduct || prodName.includes(fProduct));
+      });
+
+      const sorted = filtered.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
       return `
-        ${headerHtml('shield-check', 'Növényvédelem (NÉBIH & 2027 szabályok)', 'Dátum szerinti kezelési napló · Hivatalos engedélyokirat szerinti ismétlési intervallum', `
+        ${headerHtml('shield-check', 'Növényvédelem (NÉBIH & 2027 szabályok)', 'Dátum szerinti növekvő kezelési napló · Oszlopfejléces keresés · Legkorábbi ismétlés és hivatalos NÉBIH forrás', `
           <button onclick="openProtectionModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
             <i data-lucide="plus" class="w-4 h-4"></i> Új kezelés
           </button>
         `)}
-        <div class="mb-5 bg-red-50 border border-red-300 text-red-900 rounded-2xl p-4 text-xs sm:text-sm">
-          <strong>Daminozid / Alar 85 figyelmeztetés:</strong> 2027-re érvényes hazai NÉBIH okiratot külön ellenőrizni kell. Fűszernövényen (<em>Thymus, Origanum, Salvia officinalis, Rosmarinus, Ocimum</em>) <strong>TILOS</strong> alkalmazni; réztartalmú szerrel ne keverd.
-        </div>
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
-          ${sorted.map(p => {
-            const plant = getPlant(p.plantId);
-            const spiceBan = isHerbicideSpiceBanned(plant) && String(p.product || '').toLowerCase().includes('alar');
-            const rt = getRetreatInfo(p);
-            return `
-              <div class="p-5 ${spiceBan ? 'bg-red-50/40' : ''}">
-                <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
-                  <div>
-                    <div class="font-mono text-xs font-bold text-emerald-800">${esc(p.date || '-')} · ${esc(p.id)}</div>
-                    <h3 class="font-bold text-slate-900">${esc(plant.nameHu)}</h3>
-                  </div>
-                  <button onclick="deleteProtection('${p.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                </div>
-                <div class="text-xs text-slate-700 space-y-1">
-                  <div><strong>Károsító:</strong> ${esc(p.issue)}</div>
-                  <div><strong>Készítmény:</strong> ${esc(p.product)}${p.active ? ` <span class="text-emerald-800 font-semibold">(${esc(p.active)})</span>` : ''}</div>
-                  <div><strong>Dózis:</strong> ${esc(p.dose)} ${esc(p.doseUnit)} · <strong>Tankkeverék:</strong> ${esc(p.tankMix)}</div>
-                  <div class="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800">
-                    <strong>Ismételhető:</strong> legkorábban <strong>${esc(rt.nextDate || '-')}</strong> (${rt.days} nap múlva, max. ${rt.maxT} alkalom/szezon) · <a href="${NEBIH_URL}" target="_blank" rel="noopener" class="underline font-semibold text-emerald-800">${esc(rt.source)}</a>
-                  </div>
-                </div>
-              </div>
-            `;
-          }).join('')}
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+          <table class="w-full text-base text-left">
+            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+              <tr>
+                <th class="px-4 py-3.5 align-top">
+                  <div class="text-[13px]">Dátum</div>
+                  <input id="prot-filter-date" type="text" value="${esc(state.protFilterDate)}" placeholder="pl. 2027.01.01" oninput="state.protFilterDate=this.value; render(); const el=document.getElementById('prot-filter-date'); if(el){el.focus(); el.setSelectionRange(el.value.length, el.value.length);}" class="mt-1.5 w-32 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case text-slate-800" />
+                </th>
+                <th class="px-4 py-3.5 align-top">
+                  <div class="text-[13px]">Növény / Károsító</div>
+                  <input id="prot-filter-plant" type="text" value="${esc(state.protFilterPlant)}" placeholder="Növény keresés..." oninput="state.protFilterPlant=this.value; render(); const el=document.getElementById('prot-filter-plant'); if(el){el.focus(); el.setSelectionRange(el.value.length, el.value.length);}" class="mt-1.5 w-full min-w-[150px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case text-slate-800" />
+                </th>
+                <th class="px-4 py-3.5 align-top">
+                  <div class="text-[13px]">Készítmény &amp; Hatóanyag</div>
+                  <input id="prot-filter-product" type="text" value="${esc(state.protFilterProduct)}" placeholder="Szer / hatóanyag..." oninput="state.protFilterProduct=this.value; render(); const el=document.getElementById('prot-filter-product'); if(el){el.focus(); el.setSelectionRange(el.value.length, el.value.length);}" class="mt-1.5 w-full min-w-[160px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case text-slate-800" />
+                </th>
+                <th class="px-4 py-3.5 align-top"><div class="text-[13px]">Dózis</div></th>
+                <th class="px-4 py-3.5 align-top"><div class="text-[13px]">Újból alkalmazható</div></th>
+                <th class="px-4 py-3.5 align-top text-right"><div class="text-[13px]">Műveletek</div></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${sorted.length ? sorted.map(p => {
+                const interval = Number(p.minInterval) || 14;
+                const nextDate = addDaysIso(p.date, interval);
+                return `
+                  <tr>
+                    <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(fmtDateDot(p.date))}</td>
+                    <td class="px-4 py-4"><div class="font-semibold text-base">${esc(getPlant(p.plantId).nameHu)}</div><div class="text-sm text-slate-500">${esc(p.issue)}</div></td>
+                    <td class="px-4 py-4 text-sm"><div class="font-semibold text-[15px]">${esc(p.product)}</div><div class="text-slate-500">${esc(p.active || '')}</div></td>
+                    <td class="px-4 py-4 text-sm tabular-nums whitespace-nowrap">${esc(p.dose)} ${esc(p.doseUnit)}</td>
+                    <td class="px-4 py-4 text-sm whitespace-nowrap">
+                      <span class="font-mono font-bold text-emerald-800">${esc(fmtDateDot(nextDate))}</span>
+                      <span class="text-slate-500">(${interval} nap)</span>
+                      <div><a href="${esc(p.sourceUrl || NEBIH_URL)}" target="_blank" rel="noopener" class="underline text-sky-700 text-xs">NÉBIH okirat</a></div>
+                    </td>
+                    <td class="px-4 py-4 text-right whitespace-nowrap">
+                      <button onclick="openProtectionModal('${p.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                      <button onclick="deleteProtection('${p.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    </td>
+                  </tr>
+                `;
+              }).join('') : `
+                <tr>
+                  <td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">Nincs a szűrési feltételeknek megfelelő kezelés.</td>
+                </tr>
+              `}
+            </tbody>
+          </table>
         </div>
       `;
     }
 
-    function saveProtectionForm(e) {
+    function openProtectionModal(id = null) {
+      const p = id ? state.protection.find(x => x.id === id) : {
+        id: uid('NV'), date: new Date().toISOString().slice(0, 10), plantId: state.plants[0]?.id || '',
+        place: LOOKUP_OPTIONS.places[0], issue: LOOKUP_OPTIONS.protectionIssues[0], product: '',
+        active: '', dose: '10', doseUnit: 'g / 10 L', minInterval: 14, sourceUrl: NEBIH_URL, tankMix: LOOKUP_OPTIONS.tankMixOptions[0]
+      };
+      openModal(id ? `Kezelés szerkesztése (${p.id})` : 'Új növényvédelmi kezelés', `
+        <form onsubmit="saveProtectionForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div><label class="block text-xs font-semibold mb-1">Dátum</label><input type="date" name="date" required value="${esc(p.date)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(p.plantId)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Károsító / Ok</label><select name="issue" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.protectionIssues, p.issue)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Készítmény</label><input name="product" required value="${esc(p.product)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Hatóanyag</label><input name="active" value="${esc(p.active || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Ismétlési intervallum (nap)</label><input type="number" min="1" name="minInterval" value="${esc(p.minInterval || 14)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Dózis</label><input name="dose" value="${esc(p.dose)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Egység</label><select name="doseUnit" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.doseUnits, p.doseUnit)}</select></div>
+          <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
+            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function saveProtectionForm(e, oldId) {
       e.preventDefault();
       const obj = Object.fromEntries(new FormData(e.target).entries());
-      state.protection.unshift({ id: uid('NV'), ...obj });
-      saveState(); closeModal(); render(); showToast('Kezelés naplózva!');
+      obj.minInterval = Number(obj.minInterval) || 14;
+      if (oldId) {
+        const idx = state.protection.findIndex(x => x.id === oldId);
+        if (idx > -1) state.protection[idx] = { ...state.protection[idx], ...obj };
+      } else {
+        obj.id = uid('NV');
+        state.protection.unshift(obj);
+      }
+      saveState(); closeModal(); render(); showToast('Kezelés elmentve!');
     }
 
     function deleteProtection(id) {
@@ -1251,549 +1327,126 @@
       });
     }
 
-    function openProtectionModal(prefill = null) {
-      const p = prefill || { date: '2027-02-15', plantId: state.plants[0]?.id || '', issue: LOOKUP_OPTIONS.protectionIssues[0], product: '', active: '', dose: '10', doseUnit: 'g / 10 L', tankMix: LOOKUP_OPTIONS.tankMixOptions[0] };
-      openModal('Új növényvédelmi kezelés', `
-        <form onsubmit="saveProtectionForm(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
-          <div><label class="block text-xs font-semibold mb-1">Dátum</label><input type="date" name="date" required value="${esc(p.date)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(p.plantId)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Károsító</label><select name="issue" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.protectionIssues, p.issue)}</select></div>
-          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Szer a listából</label>${pickSelect('pickForTreatment(this)')}</div>
-          <div><label class="block text-xs font-semibold mb-1">Készítmény</label><input name="product" required value="${esc(p.product)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Fő hatóanyag</label><input name="active" value="${esc(p.active)}" placeholder="pl. ciprodinil + fludioxonil" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Dózis</label><input name="dose" value="${esc(p.dose)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Egység</label><select name="doseUnit" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.doseUnits, p.doseUnit)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Tankkeverék</label><select name="tankMix" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.tankMixOptions, p.tankMix)}</select></div>
-          <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
-            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
-          </div>
-        </form>
-      `);
-    }
+    const NEBIH_URL = 'https://novenyvedoszerek.nebih.gov.hu';
 
     function getProtectionCatalog() {
-      const map = new Map();
-      const add = (entry) => {
-        const key = String(entry.name || '').trim().toLowerCase();
-        if (!key) return;
-        const existing = map.get(key);
-        map.set(key, {
-          name: entry.name,
-          active: entry.active || existing?.active || lookupActive(entry.name),
-          target: entry.target || existing?.target || '',
-          dose: entry.dose || existing?.dose || '',
-          unit: entry.unit || existing?.unit || 'g / 10 L'
-        });
-      };
-      DOSE_TABLE.forEach(d => add({ name: d.name, active: d.active, target: d.target, dose: d.levels?.[1] ?? d.levels?.[0] ?? '', unit: `${d.unit} / 10 L` }));
-      products.forEach(p => add({ name: p.name, active: p.active, target: [p.crop, p.pest].filter(Boolean).join(' · '), dose: p.dose || '', unit: p.unit || 'ml / 10 L' }));
-      SPRAY_PRESETS.forEach(sp => add({ name: sp.name, active: sp.active, target: sp.issue, dose: sp.dose || '', unit: sp.unit || 'ml / 10 L' }));
-      return Array.from(map.values());
-    }
-
-    function openProtectionModalFromCatalog(idx) {
-      const item = getProtectionCatalog()[idx];
-      if (!item) return openProtectionModal();
-      const matchedIssue = LOOKUP_OPTIONS.protectionIssues.find(issue =>
-        String(item.target || '').toLowerCase().includes(issue.split(' ')[0].toLowerCase())
-      ) || LOOKUP_OPTIONS.protectionIssues[0];
-      openProtectionModal({
-        date: '2027-02-15',
-        plantId: state.plants[0]?.id || '',
-        issue: matchedIssue,
-        product: item.name,
-        active: item.active || '',
-        dose: item.dose || '10',
-        doseUnit: LOOKUP_OPTIONS.doseUnits.includes(item.unit) ? item.unit : 'g / 10 L',
-        tankMix: LOOKUP_OPTIONS.tankMixOptions[0]
+      const items = [...SPRAY_PRESETS];
+      state.protection.forEach(p => {
+        if (p && p.product && !items.some(x => x.name === p.product)) {
+          items.push({
+            name: p.product,
+            active: p.active || '',
+            issue: p.issue || '',
+            dose: Number(p.dose) || 10,
+            unit: p.doseUnit || 'g / 10 L',
+            note: p.tankMix || ''
+          });
+        }
       });
+      return items;
     }
 
-    function calcSprayAmount(water, dose, unit) {
-      const w = Math.max(0, Number(water) || 0);
+    function computeSprayAmount(waterL, dose, unit) {
+      const w = Math.max(0, Number(waterL) || 0);
       const d = Math.max(0, Number(dose) || 0);
-      if (unit === 'ml / 10 L') return { value: (d / 10) * w, outUnit: 'ml' };
-      if (unit === 'g / 10 L') return { value: (d / 10) * w, outUnit: 'g' };
-      if (unit === 'ml / 1 L') return { value: d * w, outUnit: 'ml' };
-      if (unit === 'g / 1 L') return { value: d * w, outUnit: 'g' };
-      if (unit === '%') return { value: (d / 100) * w * 1000, outUnit: 'ml (vagy g)' };
-      return { value: 0, outUnit: '' };
+      if (unit === 'g / 10 L' || unit === 'ml / 10 L') {
+        const suffix = unit.startsWith('ml') ? 'ml' : 'g';
+        return `${((w / 10) * d).toFixed(1)} ${suffix}`;
+      }
+      if (unit === 'g / 1 L' || unit === 'ml / 1 L') {
+        const suffix = unit.startsWith('ml') ? 'ml' : 'g';
+        return `${(w * d).toFixed(1)} ${suffix}`;
+      }
+      return `${((w * d) / 100).toFixed(2)} L`;
+    }
+
+    function applyCalcPreset(name) {
+      state.calcProductName = name;
+      const found = getProtectionCatalog().find(x => x.name === name);
+      if (found) {
+        state.calcDose = Number(found.dose) || state.calcDose;
+        state.calcUnit = found.unit || state.calcUnit;
+      }
+      render();
     }
 
     function renderCalculator() {
+      const catalog = getProtectionCatalog();
+      const selected = catalog.find(x => x.name === state.calcProductName) || null;
+      const amountText = computeSprayAmount(state.calcWater, state.calcDose, state.calcUnit);
+
       return `
-        ${headerHtml('flask-conical', 'Permetlé-kalkulátor', 'Vízmennyiségre megadott okirat szerinti dózisok számításhoz · fő hatóanyagokkal')}
-        ${dosePanel()}
-        <div class="mb-6 bg-amber-50 border-2 border-amber-300 text-amber-900 rounded-2xl p-4 text-sm">
-          <strong>Biztonsági figyelmeztetés:</strong> Területarányos dózisnál (l/ha, kg/ha) ne ezt a kalkulátort használd.
-        </div>
-        ${productSection()}
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
-              <tr><th class="px-4 py-3">Készítmény</th><th class="px-4 py-3">Fő hatóanyag</th><th class="px-4 py-3">Károsító</th><th class="px-4 py-3 text-right">Dózis</th><th class="px-4 py-3">Megjegyzés</th></tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              ${SPRAY_PRESETS.map(sp => `
-                <tr onclick="state.calcProductName='${esc(sp.name)}'; state.calcDose=${sp.dose}; state.calcUnit='${esc(sp.unit)}'; render();" class="cursor-pointer hover:bg-emerald-50/70">
-                  <td class="px-4 py-3 font-semibold">${esc(sp.name)}</td>
-                  <td class="px-4 py-3 text-xs text-slate-700">${esc(sp.active || '-')}</td>
-                  <td class="px-4 py-3 text-xs text-slate-600">${esc(sp.issue)}</td>
-                  <td class="px-4 py-3 text-right font-bold text-emerald-700">${sp.dose} ${esc(sp.unit)}</td>
-                  <td class="px-4 py-3 text-xs text-slate-600">${esc(sp.note)}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
+        ${headerHtml('flask-conical', 'Permetlé-kalkulátor', 'Hatóanyag- és dózisszámító · Egységesített kijuttatási segédlet')}
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Növényvédő szer</label>
+              <select onchange="applyCalcPreset(this.value)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+                <option value="Válassz készítményt" ${state.calcProductName === 'Válassz készítményt' ? 'selected' : ''}>Válassz a szerlistából…</option>
+                ${catalog.map(c => `<option value="${esc(c.name)}" ${c.name === state.calcProductName ? 'selected' : ''}>${esc(c.name)}${c.active ? ` (${esc(c.active)})` : ''}</option>`).join('')}
+              </select>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Víz mennyisége (liter)</label>
+                <input type="number" min="0" step="0.5" value="${esc(state.calcWater)}" oninput="state.calcWater=Number(this.value)||0; render();" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Dózis értéke</label>
+                <input type="number" min="0" step="0.1" value="${esc(state.calcDose)}" oninput="state.calcDose=Number(this.value)||0; render();" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Dózis egysége</label>
+                <select onchange="state.calcUnit=this.value; render();" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+                  ${selectOptionsHtml(LOOKUP_OPTIONS.doseUnits, state.calcUnit)}
+                </select>
+              </div>
+            </div>
+            ${selected ? `
+              <div class="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-slate-700 space-y-1">
+                <div><strong>Fő hatóanyag:</strong> ${esc(selected.active || 'Nincs megadva')}</div>
+                <div><strong>Cél / Károsító:</strong> ${esc(selected.issue || '-')}</div>
+                <div><strong>Megjegyzés:</strong> ${esc(selected.note || '-')}</div>
+              </div>
+            ` : ''}
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
+            <div>
+              <div class="text-xs font-semibold uppercase text-slate-500">Szükséges készítménymennyiség</div>
+              <div class="text-3xl font-extrabold text-emerald-700 mt-2 tabular-nums">${esc(amountText)}</div>
+              <div class="text-xs text-slate-500 mt-1">${esc(state.calcProductName)} · ${esc(state.calcWater)} L vízhez</div>
+            </div>
+            <div class="mt-6 pt-4 border-t border-slate-100 text-xs text-slate-600">
+              Kijuttatás előtt ellenőrizd a <a href="${NEBIH_URL}" target="_blank" rel="noopener" class="underline text-emerald-800 font-semibold">NÉBIH engedélykeresőben</a> az aktuális címkét.
+            </div>
+          </div>
         </div>
       `;
     }
 
-    // ---- Saját szerlista és hatóanyag-adatbázis (v2.3) ----
-    const PRODUCT_KEY = 'kerteszetmester_products';
-    const NEBIH_URL = 'https://novenyvedoszer.nebih.gov.hu/Engedelykereso/kereso';
-    const PCOLS = ['name','active','license','crop','pest','dose','unit','evi','mvi','valid'];
-    const PHEAD = ['Készítmény','Fő hatóanyag','Engedélyszám','Kultúra','Károsító','Dózis','Egység','ÉVI nap','MVI óra','Felhasználható eddig (ÉÉÉÉ-HH-NN)'];
-    const PUNITS = ['ml / 10 L','g / 10 L','ml / 1 L','g / 1 L','%'];
-
-    // Fő hatóanyagok készítménynév-kulcsszó alapján (meglévő helyi adatok automatikus kiegészítéséhez)
-    const ACTIVE_MAP = {
-      'thiovit': 'kén (80%)',
-      'difeno': 'difenokonazol (250 g/l)',
-      'switch': 'ciprodinil (37,5%) + fludioxonil (25%)',
-      'amistar': 'azoxistrobin (250 g/l)',
-      'quadris': 'azoxistrobin (250 g/l)',
-      'ortiva': 'azoxistrobin (250 g/l)',
-      'mospilan': 'acetamiprid (20%)',
-      'karate': 'lambda-cihalotrin (50 g/l)',
-      'decis': 'deltametrin',
-      'pirimor': 'pirimikarb (50%)',
-      'teppeki': 'flonikamid (50%)',
-      'affirm': 'emamektin-benzoát',
-      'laser': 'spinozad',
-      'dipel': 'Bacillus thuringiensis subsp. kurstaki',
-      'neemazal': 'azadirachtin (neem-olaj kivonat)',
-      'vektafid': 'paraffinolaj',
-      'vertimec': 'abamektin',
-      'nissorun': 'hexitiazox',
-      'champion wg': 'réz-hidroxid (50% réz)',
-      'champion gold': 'réz-hidroxid',
-      'champion': 'réz-hidroxid',
-      'nordox': 'réz-oxid',
-      'bordóilé': 'réz-szulfát + mész (réz)',
-      'topas': 'penkonazol (100 g/l)',
-      'systhane': 'miklobutanil',
-      'score': 'difenokonazol (250 g/l)',
-      'signum': 'boszkalid + piraklostrobin',
-      'teldor': 'fenhexamid (500 g/l)',
-      'ridomil': 'metalaxil-M + mankoceb (régebbi)',
-      'previcur': 'propamokarb + foszetil',
-      'aliette': 'foszetil-alumínium',
-      'zoom': 'etoxazol (110 g/l)',
-      'floramite': 'bifenazát (240 g/l)',
-      'flumite': 'flufenzin (200 g/l)',
-      'prev-gold': 'narancsolaj',
-      'káliszappan': 'káliszappan (zsírsavak kálium-sói)',
-      'alar': 'daminozid'
-    };
-
-    function lookupActive(name) {
-      const n = String(name || '').toLowerCase();
-      for (const [key, val] of Object.entries(ACTIVE_MAP)) {
-        if (n.includes(key)) return val;
-      }
-      return '';
-    }
-
-    let products = [];
-    try { products = JSON.parse(localStorage.getItem(PRODUCT_KEY) || '[]'); } catch (e) {}
-    let areaDose = 0, areaM2 = 100;
-    // Alaplista, 2026.12.28-án talált források alapján. Felhasználás előtt az engedélyokiratot ellenőrizni kell.
-    const SEED = [
-      ['Thiovit Jet (kén)','kén (80%)','04.2/8162-1/2016','Hajtatott dísznövény (20–40 g)','Lisztharmat','20','g / 10 L','0','','2026-12-31'],
-      ['Difeno 25 EC (difenokonazol)','difenokonazol (250 g/l)','','Szabadföldi rózsa','Lisztharmat, levélfoltosság','5','ml / 10 L','0','',''],
-      ['Difeno 25 EC (difenokonazol)','difenokonazol (250 g/l)','','Egynyári és évelő dísznövény (2,5–5 ml)','Lisztharmat, levélfoltosság, antraknózis','2.5','ml / 10 L','0','',''],
-      ['Switch 62,5 WG','ciprodinil (37,5%) + fludioxonil (25%)','11982/2002','Dísznövény (0,8–1,0 kg/ha)','Szürkepenész','0.8','kg/ha','0','','2027-09-30'],
-      ['Amistar Spray','azoxistrobin (250 g/l)','','Dísznövény','Lisztharmat, rozsda, peronoszpóra, szürkepenész','1','l/ha','0','',''],
-      ['Mospilan 20 SG','acetamiprid (20%)','04.2/2883-1/2011','Dísznövény','Tripsz, pajzstetű','0.25','kg/ha','','','']
-    ];
-    try {
-      if (!localStorage.getItem('kerteszetmester_seed1')) {
-        products = products.concat(SEED.map(r => Object.fromEntries(PCOLS.map((c, i) => [c, r[i]]))));
-        localStorage.setItem(PRODUCT_KEY, JSON.stringify(products));
-        localStorage.setItem('kerteszetmester_seed1', '1');
-      }
-      if (!localStorage.getItem('kerteszetmester_seed2')) {
-        [
-          ['Champion (réz)','Gombaölő','réz-hidroxid'],
-          ['Nordox (réz)','Gombaölő','réz-oxid'],
-          ['Bordóilé','Gombaölő','réz-szulfát + mész (réz)'],
-          ['Topas 100 EC','Gombaölő','penkonazol (100 g/l)'],
-          ['Systhane','Gombaölő','miklobutanil'],
-          ['Score 250 EC','Gombaölő','difenokonazol (250 g/l)'],
-          ['Signum','Gombaölő','boszkalid + piraklostrobin'],
-          ['Teldor','Gombaölő','fenhexamid (500 g/l)'],
-          ['Ortiva','Gombaölő','azoxistrobin (250 g/l)'],
-          ['Ridomil Gold','Gombaölő','metalaxil-M + mankoceb (régebbi)'],
-          ['Previcur Energy','Gombaölő','propamokarb + foszetil'],
-          ['Aliette','Gombaölő','foszetil-alumínium'],
-          ['Karate Zeon','Rovarölő','lambda-cihalotrin (50 g/l)'],
-          ['Decis','Rovarölő','deltametrin'],
-          ['Pirimor','Rovarölő','pirimikarb (50%)'],
-          ['Teppeki','Rovarölő','flonikamid (50%)'],
-          ['Affirm','Rovarölő','emamektin-benzoát'],
-          ['Laser','Rovarölő','spinozad'],
-          ['Dipel (Bt)','Rovarölő','Bacillus thuringiensis subsp. kurstaki'],
-          ['NeemAzal','Rovarölő','azadirachtin (neem-olaj kivonat)'],
-          ['Vektafid A (olaj)','Rovarölő','paraffinolaj'],
-          ['Vertimec','Atkaölő','abamektin'],
-          ['Nissorun','Atkaölő','hexitiazox']
-        ].forEach(([name, pest, active]) => {
-          if (!products.some(p => p.name === name)) products.push({ name, active, pest, crop: '', dose: '', unit: 'ml / 10 L' });
-        });
-        localStorage.setItem(PRODUCT_KEY, JSON.stringify(products));
-        localStorage.setItem('kerteszetmester_seed2', '1');
-      }
-      // Meglévő, hatóanyag nélküli helyi tételek automatikus feltöltése
-      let activeUpdated = false;
-      products.forEach(p => {
-        if (!p.active) {
-          const found = lookupActive(p.name);
-          if (found) { p.active = found; activeUpdated = true; }
-        }
-      });
-      if (activeUpdated) localStorage.setItem(PRODUCT_KEY, JSON.stringify(products));
-    } catch (e) {}
-
-    function saveProducts() { localStorage.setItem(PRODUCT_KEY, JSON.stringify(products)); render(); }
-    function addProduct(e) {
-      e.preventDefault();
-      products.push(Object.fromEntries(new FormData(e.target).entries()));
-      saveProducts(); showToast('Szer hozzáadva.');
-    }
-    function removeProduct(i) { openConfirm('Szer törlése', 'Törlöd ezt a szert a listából?', () => { products.splice(i, 1); saveProducts(); }); }
-    function exportProducts() { downloadBlob(toCSV(PHEAD, products.map(p => PCOLS.map(c => p[c]))), 'szerlista.csv', 'text/csv;charset=utf-8'); }
-    function importProducts(ev) {
-      const f = ev.target.files[0]; if (!f) return;
-      const r = new FileReader();
-      r.onload = () => {
-        const rows = String(r.result).replace(/^\uFEFF/, '').split(/\r?\n/).slice(1).filter(x => x.trim())
-          .map(line => line.split(';').map(v => v.replace(/^"|"$/g, '').replace(/""/g, '"').trim()));
-        const good = rows.map(v => Object.fromEntries(PCOLS.map((c, i) => [c, v[i] || ''])))
-          .map(p => ({ ...p, dose: p.dose.replace(',', '.'), active: p.active || lookupActive(p.name) }))
-          .filter(p => p.name && Number(p.dose) > 0 && PUNITS.includes(p.unit));
-        products = products.concat(good); saveProducts();
-        showToast(`${good.length} szer betöltve, ${rows.length - good.length} hibás sor kihagyva.`);
-      };
-      r.readAsText(f, 'utf-8');
-    }
-    // Lenyíló szerlista: saját szerek és a beépített káliszappan
-    let areaName = '';
-    function pickList() {
-      return getProtectionCatalog()
-        .map(p => ({ name: p.name, active: p.active, crop: '', pest: p.target, dose: p.dose, unit: p.unit }));
-    }
-    function pickSelect(onchange) {
-      return `<select onchange="${onchange}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
-        <option value="">Válassz a szerlistából…</option>
-        ${pickList().map((p, i) => `<option value="${i}">${esc(p.name)}${p.active ? ' [' + esc(p.active) + ']' : ''}${p.crop ? ' – ' + esc(p.crop) : ''}${p.pest ? ', ' + esc(p.pest) : ''} ${p.dose ? ' (' + esc(p.dose) + ' ' + esc(p.unit) + ')' : ''}</option>`).join('')}
-      </select>`;
-    }
-    function pickForCalc(i) {
-      const p = pickList()[i]; if (!p) return;
-      if (!p.dose) { state.calcProductName = p.name; state.calcDose = 0; showToast('Írd be az adagot a címkéről.'); }
-      else if (p.unit.endsWith('/ha')) { areaDose = Number(p.dose); areaName = p.name; showToast('Területarányos szer: az eredmény a „Területarányos adag” mezőben van.'); }
-      else { state.calcProductName = p.name; state.calcDose = Number(p.dose); state.calcUnit = p.unit; }
-      render();
-    }
-    function pickForTreatment(sel) {
-      const p = pickList()[sel.value]; if (!p) return;
-      const form = sel.closest('form');
-      const set = (name, v) => {
-        const el = form.elements[name]; if (!el) return;
-        if (el.tagName === 'SELECT' && v && ![...el.options].some(o => o.value === v)) el.add(new Option(v, v));
-        el.value = v ?? '';
-      };
-      set('product', p.name);
-      set('active', p.active || lookupActive(p.name));
-      set('dose', p.dose);
-      if (p.dose) set('doseUnit', p.unit);
-    }
-
-    // ---- v2.3: adagszámító (csak a vízmennyiséget kell megadni) ----
-    // Minden adag 10 liter permetléhez értendő (10 liter permetlé kb. 100 m²-re elég).
-    // D = dísznövényre megadott adag (gyártói oldal / engedélyokirat); H = házikerti adag a termék leírása szerint (dísznövényen való használatot a címkén ellenőrizd).
-    const DOSE_TABLE = [
-      { name: 'Thiovit Jet (kén)', active: 'kén (80%)', target: 'lisztharmat', unit: 'g', levels: [25, 37.5, 50], src: 'D' },
-      { name: 'Difeno 25 EC – rózsa', active: 'difenokonazol (250 g/l)', target: 'lisztharmat, diplokarponos levélfoltosság', unit: 'ml', levels: [5, 5, 5], src: 'D' },
-      { name: 'Difeno 25 EC – egynyári és évelő', active: 'difenokonazol (250 g/l)', target: 'levélfoltosság, antraknózis, lisztharmat', unit: 'ml', levels: [2.5, 3.75, 5], src: 'D' },
-      { name: 'Switch 62,5 WG', active: 'ciprodinil (37,5%) + fludioxonil (25%)', target: 'szürkepenész', unit: 'g', levels: [10, 12.5, 15], src: 'D' },
-      { name: 'Amistar Spray', active: 'azoxistrobin (250 g/l)', target: 'lisztharmat, rozsda, peronoszpóra, szürkepenész', unit: 'ml', levels: [10, 10, 10], src: 'D' },
-      { name: 'Mospilan 20 SG', active: 'acetamiprid (20%)', target: 'tripsz, pajzstetű, szívó-rágó kártevők', unit: 'g', levels: [2.5, 4, 5], src: 'D' },
-      { name: 'Karate Zeon 5 CS', active: 'lambda-cihalotrin (50 g/l)', target: 'levéltetű, rágó és szívó kártevők', unit: 'ml', levels: [5, 5, 5], src: 'H' },
-      { name: 'Pirimor 50 WG', active: 'pirimikarb (50%)', target: 'levéltetű', unit: 'g', levels: [10, 10, 10], src: 'H' },
-      { name: 'Teldor 500 SC', active: 'fenhexamid (500 g/l)', target: 'szürkepenész', unit: 'ml', levels: [10, 10, 10], src: 'H' },
-      { name: 'Topas 100 EC', active: 'penkonazol (100 g/l)', target: 'lisztharmat, levélfoltosság', unit: 'ml', levels: [5, 5, 5], src: 'H' },
-      { name: 'Quadris', active: 'azoxistrobin (250 g/l)', target: 'lisztharmat, peronoszpóra, rozsda', unit: 'ml', levels: [10, 10, 10], src: 'H' },
-      { name: 'Champion WG (réz)', active: 'réz-hidroxid (50% réz)', target: 'peronoszpóra, megelőzés', unit: 'g', levels: [20, 20, 20], src: 'H' },
-      { name: 'Champion Gold (réz)', active: 'réz-hidroxid', target: 'gombabetegségek, megelőzés', unit: 'g', levels: [30, 35, 40], src: 'H' },
-      { name: 'Zoom 11 SC', active: 'etoxazol (110 g/l)', target: 'takácsatka', unit: 'ml', levels: [5, 5, 5], src: 'H' },
-      { name: 'Floramite 240 SC', active: 'bifenazát (240 g/l)', target: 'takácsatka', unit: 'ml', levels: [5, 5, 5], src: 'H' },
-      { name: 'Flumite 200', active: 'flufenzin (200 g/l)', target: 'takácsatka, levélbolha', unit: 'ml', levels: [5, 5, 5], src: 'H' },
-      { name: 'Prev-Gold (narancsolaj)', active: 'narancsolaj', target: 'lisztharmat, szürkepenész, atka, tetű', unit: 'ml', levels: [40, 40, 40], src: 'H' }
-    ];
-    const LEVEL_NAMES = ['Enyhe / megelőző', 'Fertőzött', 'Extrém fertőzött'];
-    let dSel = 0, dLevel = 1, dWater = 10;
-    // régi hektáros szerlista-tételek átváltása 10 literre (1000 l/ha, vagyis 10 L / 100 m²)
-    products.forEach(p => {
-      if (p.unit === 'kg/ha' || p.unit === 'l/ha') { p.dose = String(Number(p.dose) * 10); p.unit = p.unit === 'kg/ha' ? 'g / 10 L' : 'ml / 10 L'; }
-    });
-    try { localStorage.setItem(PRODUCT_KEY, JSON.stringify(products)); } catch (e) {}
-    function doseEntries() {
-      const names = DOSE_TABLE.map(d => d.name.split(' ')[0].toLowerCase().slice(0, 7));
-      const extra = products.filter(p => Number(p.dose) > 0 && !names.some(n => p.name.toLowerCase().startsWith(n)))
-        .map(p => {
-          const d = Number(p.dose), u = p.unit;
-          const per10 = u === '%' ? d * 100 : u.endsWith('/ 1 L') ? d * 10 : d;
-          return { name: p.name, active: p.active || lookupActive(p.name), target: p.pest || '', unit: u.startsWith('g') ? 'g' : 'ml', levels: [per10, per10, per10], src: 'S' };
-        });
-      return DOSE_TABLE.concat(extra);
-    }
-    function useProduct(i) {
-      const p = products[i], list = doseEntries();
-      const k = list.findIndex(d => d.name.toLowerCase().startsWith(p.name.toLowerCase().split(' ')[0].slice(0, 7)));
-      if (k > -1) dSel = k;
-      render();
-    }
-    function fmtAmt(x, unit) {
-      if (x >= 1000) return (x / 1000).toLocaleString('hu-HU', { maximumFractionDigits: 2 }) + ' ' + (unit === 'g' ? 'kg' : 'l');
-      return x.toLocaleString('hu-HU', { maximumFractionDigits: x < 10 ? 2 : 1 }) + ' ' + unit;
-    }
-    function dosePanel() {
-      const list = doseEntries();
-      if (dSel >= list.length) dSel = 0;
-      const e = list[dSel], w = Math.max(0, Number(dWater) || 0);
-      const amt = e.levels[dLevel] * w / 10;
-      const inp = 'px-3 py-2 rounded-xl border border-slate-300 bg-white';
-      const srcText = e.src === 'D' ? 'Dísznövényre megadott adag.' : e.src === 'H' ? 'Házikerti adag a termék leírása szerint. A dísznövényen való használatot a címkén ellenőrizd.' : 'A saját szerlistádban megadott adag.';
-      return `
-      <div class="bg-white rounded-2xl border border-slate-200 p-5 mb-6">
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div class="space-y-4">
-            <div>
-              <label class="block text-sm font-bold mb-1">Szer</label>
-              <select onchange="dSel=Number(this.value); render()" class="${inp} w-full font-semibold">
-                ${list.map((d, i) => `<option value="${i}" ${i === dSel ? 'selected' : ''}>${esc(d.name)}${d.active ? ' – ' + esc(d.active) : ''}</option>`).join('')}
-              </select>
-              ${e.active ? `<p class="text-xs font-semibold text-emerald-800 mt-1">Fő hatóanyag: ${esc(e.active)}</p>` : ''}
-              <p class="text-xs text-slate-600 mt-1">${esc(e.target)}. ${srcText}</p>
-            </div>
-            <div>
-              <label class="block text-sm font-bold mb-1">Fertőzöttség</label>
-              <div class="flex flex-wrap gap-2">
-                ${LEVEL_NAMES.map((n, i) => `<button onclick="dLevel=${i}; render()" class="px-3 py-2 rounded-xl border text-sm font-semibold ${i === dLevel ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white border-slate-300'}">${n}</button>`).join('')}
-              </div>
-              <p class="text-xs text-slate-600 mt-1">${LEVEL_NAMES.map((n, i) => `${n}: <strong>${String(e.levels[i]).replace('.', ',')} ${e.unit} / 10 L</strong>`).join(' · ')}</p>
-            </div>
-            <div>
-              <label class="block text-sm font-bold mb-1">Víz mennyisége (liter)</label>
-              <div class="flex flex-wrap items-center gap-2">
-                <input type="number" min="0" step="0.5" value="${dWater}" onchange="dWater=Number(this.value); render()" class="${inp} w-32 text-2xl font-extrabold" />
-                ${[5, 10, 16, 20].map(x => `<button onclick="dWater=${x}; render()" class="px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">${x} L</button>`).join('')}
-              </div>
-            </div>
-          </div>
-          <div class="bg-emerald-950 text-white rounded-2xl p-6 flex flex-col justify-center">
-            <div class="text-sm text-emerald-200">${esc(e.name)} · ${LEVEL_NAMES[dLevel]}</div>
-            ${e.active ? `<div class="text-xs text-emerald-300/90 mt-0.5">Hatóanyag: ${esc(e.active)}</div>` : ''}
-            <div class="text-5xl font-extrabold mt-2">${fmtAmt(amt, e.unit)}</div>
-            <div class="text-sm mt-2"><strong>${w} L</strong> vízhez</div>
-            <div class="text-sm mt-1 text-emerald-200">Ennyi permetlé kb. ${Math.round(w * 10).toLocaleString('hu-HU')} m²-re elég (10 L / 100 m²).</div>
-            <div class="text-xs mt-4 text-emerald-200">Az extrém fertőzött szint a megadott sáv felső határa. Afölé ne menj.</div>
-          </div>
-        </div>
-      </div>`;
-    }
-    function productSection() {
-      const inp = 'px-3 py-2 rounded-xl border border-slate-300 bg-white';
-      return `
-      <div class="bg-white rounded-2xl border border-slate-200 p-5 mb-6 text-sm">
-        <h3 class="font-bold text-base">Saját szerlista (hatóanyagokkal)</h3>
-        <p class="mb-3">Az adagot a címkéről írd be. Részletek: <a href="${NEBIH_URL}" target="_blank" rel="noopener" class="underline font-semibold">NÉBIH engedélykereső</a></p>
-        <form onsubmit="addProduct(event)" class="grid grid-cols-2 lg:grid-cols-5 gap-2 mb-3">
-          ${PCOLS.map((c, i) => c === 'license' || c === 'valid' ? '' : c === 'unit'
-            ? `<select name="unit" class="${inp}">${PUNITS.map(u => `<option>${u}</option>`).join('')}</select>`
-            : `<input name="${c}" ${c === 'name' ? 'required' : ''} type="${c === 'valid' ? 'date' : c === 'dose' || c === 'evi' || c === 'mvi' ? 'number' : 'text'}" step="any" min="0" placeholder="${PHEAD[i]}" title="${PHEAD[i]}" class="${inp}" />`).join('')}
-          <button class="rounded-xl bg-emerald-600 text-white font-semibold px-3 py-2">Szer hozzáadása</button>
-        </form>
-        <div class="flex flex-wrap gap-3 mb-2">
-          <button onclick="exportProducts()" class="underline">Lista mentése CSV-be</button>
-          <label class="underline cursor-pointer">CSV betöltése<input type="file" accept=".csv" onchange="importProducts(event)" class="hidden" /></label>
-        </div>
-        ${products.length ? products.map((p, i) => `
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 border-t border-slate-200">
-            <strong>${esc(p.name)}</strong>
-            ${p.active ? `<span class="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">${esc(p.active)}</span>` : ''}
-            <span class="text-slate-600">${esc(p.crop)} ${esc(p.pest)}</span>
-            <span>${p.dose ? esc(p.dose) + ' ' + esc(p.unit) : 'adag a címkéről'}</span>
-            <span class="ml-auto flex gap-3"><button onclick="useProduct(${i})" class="underline">Számolás vele</button><button onclick="removeProduct(${i})" class="text-red-600 underline">Törlés</button></span>
-          </div>`).join('') : '<p class="text-slate-500">Még nincs szer a listában. Adj hozzá egyet, vagy tölts be CSV-t.</p>'}
-      </div>`;
-    }
-    // Drive: felülírás előtt kérdezzen
-    const rawPull = pullFromDrive, rawPush = pushToDrive;
-    pullFromDrive = () => openConfirm('Letöltés a Drive-ról', 'A helyi adatok felülíródnak. Folytatod?', rawPull);
-    pushToDrive = () => openConfirm('Feltöltés a Drive-ra', 'A Drive-on lévő adatok felülíródnak. Folytatod?', rawPush);
-
-
-    // ---- v2.3: terv szerinti darabszám-javítás, GG-darabszám, heti naptár ----
-    const WEEKLY_PLAN = [
- {
-  "label": "2–3. hét",
-  "start": "2027-01-11",
-  "end": "2027-01-24",
-  "arrive": "–",
-  "todo": "Földkeverés a 4–6. hétre (kb. 6 m³ a cs9-ekhez, kb. 11 m³ a Greengardenhez). Fólia, vlies, fagymentesítő és fagyriasztó próbája. Zónák kijelölése, öntözőkörök átnézése (éjjeli fagy esetén leürítés). Víz- és földvizsgálat."
- },
- {
-  "label": "4. hét",
-  "start": "2027-01-25",
-  "end": "2027-01-31",
-  "arrive": "10 622 (Szirom 892, Greengarden 9 730)",
-  "todo": "A teljes Greengarden-szállítmány cserepezése 1–3 napon belül, legalább 3 244 tő/nap ütemben, rögzített műszakkal és tartalék megoldással. Addig hűvös tárolás. Agapanthus, Salvia Amistad, Eucalyptus fagymentes helyre. Növényútlevelek lefényképezése és irattározása (legalább 3 évig)."
- },
- {
-  "label": "5. hét",
-  "start": "2027-02-01",
-  "end": "2027-02-07",
-  "arrive": "1 660",
-  "todo": "Cserepezés. A Cosmos fagymentes helyre kerül."
- },
- {
-  "label": "6. hét",
-  "start": "2027-02-08",
-  "end": "2027-02-14",
-  "arrive": "10 389",
-  "todo": "A szezon legnagyobb Szirom-tétele. Cserepezés. Steinernema feltiae beöntözése a gombaszúnyog ellen, ha a közeg mért hőmérséklete eléri a termék előírását. Dupla vlies éjszakára."
- },
- {
-  "label": "7–9. hét",
-  "start": "2027-02-15",
-  "end": "2027-03-07",
-  "arrive": "875 + 3 430 + 1 740",
-  "todo": "Cserepezés. Naponta szellőztetés, öntözés csak napos délelőttön. Az első visszacsípések a 4–5. heti tételeknél (Salvia, Gaura)."
- },
- {
-  "label": "10–11. hét",
-  "start": "2027-03-08",
-  "end": "2027-03-21",
-  "arrive": "3 410 + 875",
-  "todo": "Cserepezés. A Greengarden-tövek átgyökeresedésének ellenőrzése. A korai Szirom-tételek első széthúzása. Peronoszpóra-figyelés kezdése."
- },
- {
-  "label": "12–13. hét",
-  "start": "2027-03-22",
-  "end": "2027-04-04",
-  "arrive": "3 508 + 405",
-  "todo": "Cserepezés. Várhatóan az első postázható tételek tételenkénti próbakivétel és fagymentes edzés után. A fóliát fagymentes napokon napközben nyitva hagyni."
- },
- {
-  "label": "14–15. hét",
-  "start": "2027-04-05",
-  "end": "2027-04-18",
-  "arrive": "2 109 + 1 080",
-  "todo": "Cserepezés. Dupla raschelháló az árnyékkedvelők fölé. Tápoldatozás kezdése a B és D zónában (kéthetente). Ragacslapok kihelyezése. Ocimum és Rosmarinus fagymentes helyre."
- },
- {
-  "label": "16–17. hét",
-  "start": "2027-04-19",
-  "end": "2027-05-02",
-  "arrive": "280 + 1 200",
-  "todo": "Cserepezés. A csúcsforgalom kezdete. Második széthúzás. A vlies maradjon kéznél a késő fagyok miatt."
- },
- {
-  "label": "18–20. hét",
-  "start": "2027-05-03",
-  "end": "2027-05-23",
-  "arrive": "1 825 + 257 + 1 397",
-  "todo": "Cserepezés, a 20. héttől 3–4 hónapos trágyával. A fagyérzékeny tételek május 15. után kimehetnek. Erős táplálkozók heti tápoldata. Lisztharmat- és takácsatka-figyelés."
- },
- {
-  "label": "21–22. hét",
-  "start": "2027-05-24",
-  "end": "2027-06-06",
-  "arrive": "280",
-  "todo": "Utolsó cserepezés. A megmaradt, megnyúlt áru visszavágása. Anyanövények kiválasztása a dugványozáshoz. Az el nem adott készlet nagyobb cserépbe tétele őszi értékesítésre."
- }
-];
-    const GG_QTY = {"N-009": 200, "N-019": 200, "N-026": 200, "N-027": 150, "N-028": 80, "N-031": 400, "N-032": 200, "N-033": 200, "N-038": 200, "N-041": 250, "N-042": 250, "N-050": 400, "N-051": 125, "N-052": 100, "N-053": 750, "N-054": 800, "N-056": 250, "N-057": 1000, "N-059": 1000, "N-060": 200, "N-061": 375, "N-062": 400, "N-066": 150, "N-069": 1000, "N-071": 200, "N-072": 200, "N-073": 450};
-    const QTY_FIX = { 'Verbena bonariensis / rigida': [2300, 2800], 'Phlox paniculata': [1500, 1250], 'Salvia nemorosa / × sylvestris': [2480, 2430] };
-    function migratePlan() {
-      let changed = false;
-      state.plants.forEach(p => {
-        const fx = QTY_FIX[p.nameBot];
-        if (fx && Number(p.qty) === fx[0]) { p.qty = fx[1]; changed = true; }
-        if (GG_QTY[p.id] !== undefined && p.ggQty === undefined && p.nameBot !== undefined) { p.ggQty = GG_QTY[p.id]; changed = true; }
-      });
-      if (changed) saveState();
-    }
-    function ggOf(p) {
-      if (p.supplier === 'Greengarden') return Number(p.qty) || 0;
-      if (p.supplier === 'Szirom') return 0;
-      return Math.min(Number(p.ggQty) || 0, Number(p.qty) || 0);
-    }
-    let weekDone = {};
-    try { weekDone = JSON.parse(localStorage.getItem('kerteszetmester_weekdone') || '{}'); } catch (e) {}
-    function toggleWeek(i) { weekDone[i] = !weekDone[i]; try { localStorage.setItem('kerteszetmester_weekdone', JSON.stringify(weekDone)); } catch (e) {} render(); }
-    function renderWeekly() {
-      const today = new Date().toISOString().slice(0, 10);
-      return `
-        ${headerHtml('calendar-days', 'Heti munkanaptár (2027. január–június)', 'A Termelési terv ütemezése. A hetek a 2027-es ISO-naptár szerint értendők.')}
-        <div class="space-y-3">
-          ${WEEKLY_PLAN.map((w, i) => {
-            const now = today >= w.start && today <= w.end;
-            return `<div class="bg-white rounded-2xl border ${now ? 'border-amber-400 ring-2 ring-amber-300' : 'border-slate-200'} p-4 ${weekDone[i] ? 'opacity-60' : ''}">
-              <div class="flex flex-wrap items-center gap-3 mb-1">
-                <label class="flex items-center gap-2 font-bold"><input type="checkbox" ${weekDone[i] ? 'checked' : ''} onchange="toggleWeek(${i})" class="w-5 h-5" /> ${esc(w.label)}</label>
-                <span class="text-sm text-slate-600">${esc(w.start)} – ${esc(w.end)}</span>
-                ${now ? '<span class="px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 text-xs font-bold">Ez a hét</span>' : ''}
-                <span class="ml-auto text-sm"><strong>Érkezik:</strong> ${esc(w.arrive)} db</span>
-              </div>
-              <p class="text-sm text-slate-700">${esc(w.todo)}</p>
-            </div>`;
-          }).join('')}
-        </div>`;
-    }
-
     function renderInventory() {
-      const dispatch = getDispatchStatus();
-      const filteredInventory = state.inventory.filter(i => {
-        if (state.inventoryZoneFilter === 'all') return true;
-        return getPlant(i.plantId).zone === state.inventoryZoneFilter;
-      });
+      const totalRevenue = state.inventory.reduce((s, i) => s + ((Number(i.startQty) || 0) - (Number(i.wasteQty) || 0)) * (Number(i.salePrice) || 0), 0);
+      const totalCost = state.inventory.reduce((s, i) => s + (Number(i.startQty) || 0) * ((Number(i.baseUnitCost) || 0) + (Number(i.extraCostPerUnit) || 0)), 0);
+
       return `
-        ${headerHtml('wallet', 'Készlet és költség (2027 alap)', 'cs9: 100 Ft / K2: 200 Ft alap + külön vlies/fűtés/növényvédelem/kiesés · H–SZ / 28 °C postázás')}
-        <div class="bg-white rounded-2xl border border-slate-200 p-4 mb-6 shadow-sm flex flex-wrap items-center gap-4 text-sm">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-semibold text-slate-600">Zóna:</span>
-            <select onchange="state.inventoryZoneFilter=this.value; render();" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white">
-              ${['all', 'A', 'B', 'C', 'D'].map(z => `<option value="${z}" ${state.inventoryZoneFilter === z ? 'selected' : ''}>${z === 'all' ? 'Összes zóna' : z + ' zóna'}</option>`).join('')}
-            </select>
+        ${headerHtml('wallet', 'Készlet és költség', 'Tételes önköltség, selejt és becsült árbevétel', `
+          <button onclick="openInventoryModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
+            <i data-lucide="plus" class="w-4 h-4"></i> Új készletsor
+          </button>
+        `)}
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs text-slate-500">Összes költség</div>
+            <div class="text-2xl font-extrabold text-slate-900 mt-1">${fmtFt(totalCost)}</div>
           </div>
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-semibold text-slate-600">Feladási nap:</span>
-            <select onchange="state.dispatchDay=this.value; render();" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white">
-              ${['Hétfő', 'Kedd', 'Szerda', 'Csütörtök', 'Péntek', 'Szombat', 'Vasárnap'].map(d => `<option ${state.dispatchDay === d ? 'selected' : ''}>${d}</option>`).join('')}
-            </select>
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs text-slate-500">Becsült árbevétel</div>
+            <div class="text-2xl font-extrabold text-emerald-700 mt-1">${fmtFt(totalRevenue)}</div>
           </div>
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-semibold text-slate-600">Hőmérséklet (°C):</span>
-            <input type="number" value="${state.dispatchTempC}" onchange="state.dispatchTempC=this.value; render();" class="w-20 px-3 py-1.5 rounded-xl border border-slate-300" />
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs text-slate-500">Fedezet</div>
+            <div class="text-2xl font-extrabold text-slate-900 mt-1">${fmtFt(totalRevenue - totalCost)}</div>
           </div>
-          <span class="px-3 py-1 rounded-full text-xs font-bold ${dispatch.canShipSoftLeaf ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'}">
-            ${dispatch.canShipSoftLeaf ? 'Postázható (puha levelű is)' : 'Figyelem: H–SZ-en kívül vagy >28 °C (puha levelű tiltva)'}
-          </span>
         </div>
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
           <table class="w-full text-sm text-left">
@@ -1802,32 +1455,123 @@
                 <th class="px-4 py-3.5">Tétel / Növény</th>
                 <th class="px-4 py-3.5">Cserép</th>
                 <th class="px-4 py-3.5 text-right">Indított / Selejt</th>
-                <th class="px-4 py-3.5 text-right">Alap + Külön költség</th>
+                <th class="px-4 py-3.5 text-right">Egységköltség</th>
                 <th class="px-4 py-3.5 text-right">Eladási ár</th>
-                <th class="px-4 py-3.5 text-right">Várható fedezet</th>
-                <th class="px-4 py-3.5">Postázhatóság</th>
+                <th class="px-4 py-3.5 text-right">Műveletek</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${filteredInventory.map(i => {
-                const sellable = Math.max(0, i.startQty - i.wasteQty);
-                const unitTotal = (Number(i.baseUnitCost) || (i.potType === 'K2' ? 200 : 100)) + (Number(i.extraCostPerUnit) || 0);
-                const profit = sellable * (i.salePrice - unitTotal);
-                const okShip = i.softLeaf ? dispatch.canShipSoftLeaf : dispatch.canShipStandard;
+              ${state.inventory.map(i => {
+                const unitCost = (Number(i.baseUnitCost) || 0) + (Number(i.extraCostPerUnit) || 0);
                 return `
                   <tr>
                     <td class="px-4 py-3.5"><div class="font-mono text-xs text-slate-500">${esc(i.batchId)}</div><div class="font-semibold">${esc(getPlant(i.plantId).nameHu)}</div></td>
-                    <td class="px-4 py-3.5 font-mono text-xs">${esc(i.potType)}</td>
+                    <td class="px-4 py-3.5 text-xs">${esc(i.potType)}</td>
                     <td class="px-4 py-3.5 text-right tabular-nums">${i.startQty} / <span class="text-red-600">-${i.wasteQty}</span></td>
-                    <td class="px-4 py-3.5 text-right tabular-nums text-xs">${fmtFt(i.baseUnitCost)} + ${fmtFt(i.extraCostPerUnit)}</td>
-                    <td class="px-4 py-3.5 text-right tabular-nums">${fmtFt(i.salePrice)}</td>
-                    <td class="px-4 py-3.5 text-right tabular-nums font-bold ${profit >= 0 ? 'text-emerald-700' : 'text-red-600'}">${fmtFt(profit)}</td>
-                    <td class="px-4 py-3.5"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${okShip ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}">${okShip ? 'OK' : 'Stop'}</span></td>
+                    <td class="px-4 py-3.5 text-right tabular-nums">${fmtFt(unitCost)}</td>
+                    <td class="px-4 py-3.5 text-right tabular-nums font-semibold text-emerald-700">${fmtFt(i.salePrice)}</td>
+                    <td class="px-4 py-3.5 text-right whitespace-nowrap">
+                      <button onclick="openInventoryModal('${i.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                      <button onclick="deleteInventory('${i.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    </td>
                   </tr>
                 `;
               }).join('')}
             </tbody>
           </table>
+        </div>
+      `;
+    }
+
+    function openInventoryModal(id = null) {
+      const i = id ? state.inventory.find(x => x.id === id) : {
+        id: uid('K'), batchId: uid('T'), plantId: state.plants[0]?.id || '', potType: 'cs9',
+        startQty: 100, wasteQty: 10, baseUnitCost: 120, extraCostPerUnit: 60, salePrice: 990, readyDate: '2027-05-01', soldQty: 0, softLeaf: false
+      };
+      openModal(id ? `Készletsor szerkesztése (${i.id})` : 'Új készletsor', `
+        <form onsubmit="saveInventoryForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div><label class="block text-xs font-semibold mb-1">Tétel ID</label><input name="batchId" required value="${esc(i.batchId)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(i.plantId)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Cserép</label><select name="potType" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.inventoryPotTypes, i.potType)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Indított db</label><input type="number" name="startQty" value="${i.startQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Selejt db</label><input type="number" name="wasteQty" value="${i.wasteQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Alap költség (Ft)</label><input type="number" name="baseUnitCost" value="${i.baseUnitCost}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Külön költség (Ft)</label><input type="number" name="extraCostPerUnit" value="${i.extraCostPerUnit}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Eladási ár (Ft)</label><input type="number" name="salePrice" value="${i.salePrice}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
+            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function saveInventoryForm(e, oldId) {
+      e.preventDefault();
+      const obj = Object.fromEntries(new FormData(e.target).entries());
+      ['startQty', 'wasteQty', 'baseUnitCost', 'extraCostPerUnit', 'salePrice', 'soldQty'].forEach(k => obj[k] = Number(obj[k]) || 0);
+      if (oldId) {
+        const idx = state.inventory.findIndex(x => x.id === oldId);
+        if (idx > -1) state.inventory[idx] = { ...state.inventory[idx], ...obj };
+      } else {
+        obj.id = uid('K');
+        state.inventory.unshift(obj);
+      }
+      saveState(); closeModal(); render(); showToast('Készletsor elmentve!');
+    }
+
+    function deleteInventory(id) {
+      openConfirm('Készletsor törlése', 'Biztosan törlöd ezt a készletsort?', () => {
+        state.inventory = state.inventory.filter(x => x.id !== id);
+        saveState(); render(); showToast('Készletsor törölve.');
+      });
+    }
+
+    function renderWeekly() {
+      const days = ['Hétfő', 'Kedd', 'Szerda', 'Csütörtök', 'Péntek', 'Szombat', 'Vasárnap'];
+      const dispatch = getDispatchStatus();
+      const grouped = Object.fromEntries(days.map(d => [d, []]));
+
+      state.tasks.forEach(t => {
+        const dt = t.plannedDate ? new Date(t.plannedDate + 'T00:00:00') : null;
+        const idx = dt && !Number.isNaN(dt.getTime()) ? (dt.getDay() + 6) % 7 : 0;
+        grouped[days[idx]].push(t);
+      });
+
+      return `
+        ${headerHtml('calendar-days', 'Heti naptár & postázási ablak', 'Hétfő–Szerda szállítási ablak · Puha levelű fajoknál >28 °C postázási stop')}
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 mb-6 shadow-sm flex flex-wrap items-center gap-4 text-sm">
+          <div class="flex items-center gap-2">
+            <label class="text-xs font-semibold text-slate-600">Nap:</label>
+            <select onchange="state.dispatchDay=this.value; render();" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold">
+              ${days.map(d => `<option value="${d}" ${state.dispatchDay === d ? 'selected' : ''}>${d}</option>`).join('')}
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="text-xs font-semibold text-slate-600">Max. hőmérséklet (°C):</label>
+            <input type="number" value="${esc(state.dispatchTempC)}" oninput="state.dispatchTempC=Number(this.value)||0; render();" class="w-20 px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold" />
+          </div>
+          <div class="text-xs font-bold px-3 py-1.5 rounded-full ${dispatch.canShipSoftLeaf ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'}">
+            ${dispatch.canShipSoftLeaf ? 'Minden tétel (puha levelű is) postázható' : (dispatch.canShipStandard ? 'Csak ellenálló tétel (puha levelű >28 °C miatt stop)' : 'Postázási stop (csak H–SZ)')}
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          ${days.map(d => `
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+              <div class="font-bold text-slate-900 text-sm mb-2 flex items-center justify-between">
+                <span>${d}</span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${grouped[d].length}</span>
+              </div>
+              <div class="space-y-2">
+                ${grouped[d].length ? grouped[d].map(t => `
+                  <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                    <div class="font-semibold text-slate-900">${esc(t.description)}</div>
+                    <div class="text-slate-500 mt-0.5">${esc(t.plannedDate || '-')} · ${esc(t.owner || '-')}</div>
+                  </div>
+                `).join('') : '<div class="text-xs text-slate-400 italic">Nincs ütemezett feladat</div>'}
+              </div>
+            </div>
+          `).join('')}
         </div>
       `;
     }
@@ -1854,7 +1598,9 @@
     }
 
     loadState();
-    migratePlan();
+    if (typeof migratePlan === 'function') {
+      migratePlan();
+    }
     render();
   </script>
 </body>
