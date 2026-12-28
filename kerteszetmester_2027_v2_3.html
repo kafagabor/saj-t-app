@@ -609,6 +609,20 @@
     const getPlant = (id) => state.plants.find(p => p.id === id) || { id: id || '-', nameHu: 'Ismeretlen', nameBot: '', readyDays: 120 };
     const plantOptionsHtml = (selectedId) => state.plants.map(p => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.id)} – ${esc(p.nameHu)}</option>`).join('');
 
+    function fmtDateDot(iso) {
+      if (!iso) return '-';
+      const m = String(iso).trim().match(/^(\d{4})[-.](\d{2})[-.](\d{2})$/);
+      return m ? `${m[1]}.${m[2]}.${m[3]}` : String(iso);
+    }
+
+    function addDaysIso(iso, days) {
+      if (!iso) return '';
+      const d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+      if (Number.isNaN(d.getTime())) return '';
+      d.setDate(d.getDate() + (Number(days) || 0));
+      return d.toISOString().slice(0, 10);
+    }
+
     function ggOf(plant) {
       if (!plant) return 0;
       const explicit = Number(plant.ggQty);
@@ -897,12 +911,12 @@
           <div><label class="block text-xs font-semibold mb-1">Térállás</label><select name="spacing" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(opts.spacingOptions, p.spacing)}</select></div>
           <div><label class="block text-xs font-semibold mb-1">Csípés / metszés</label><input name="pinch" value="${esc(p.pinch)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div><label class="block text-xs font-semibold mb-1">Készülési idő (nap)</label><input type="number" min="1" name="readyDays" value="${p.readyDays}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div class="sm:col-span-2 flex flex-wrap gap-4 pt-1">
-            <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" name="coldSensitive" ${p.coldSensitive ? 'checked' : ''} class="rounded" /> Fagyérzékeny (F, +5 °C)</label>
-            <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" name="ipCheck" ${p.ipCheck ? 'checked' : ''} class="rounded" /> (V) Licenc / oltalom ellenőrzés</label>
-            <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" name="xylellaFlag" ${p.xylellaFlag ? 'checked' : ''} class="rounded" /> Xylella / EU 2024/2507</label>
+          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Kockázat / megjegyzés</label><input name="risk" value="${esc(p.risk || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div class="sm:col-span-2 flex flex-wrap gap-4 text-xs font-medium">
+            <label class="inline-flex items-center gap-2"><input type="checkbox" name="coldSensitive" ${p.coldSensitive ? 'checked' : ''} class="rounded border-slate-300" /> Fagyérzékeny (F, +5 °C)</label>
+            <label class="inline-flex items-center gap-2"><input type="checkbox" name="ipCheck" ${p.ipCheck ? 'checked' : ''} class="rounded border-slate-300" /> Licenc / (V) ellenőrzés</label>
+            <label class="inline-flex items-center gap-2"><input type="checkbox" name="xylellaFlag" ${p.xylellaFlag ? 'checked' : ''} class="rounded border-slate-300" /> Xylella / EU 2024/2507</label>
           </div>
-          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Kockázat / megjegyzés</label><textarea name="risk" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-300">${esc(p.risk)}</textarea></div>
           <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
             <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
@@ -913,237 +927,84 @@
 
     function savePlantForm(e, oldId) {
       e.preventDefault();
-      const form = e.target;
-      const obj = Object.fromEntries(new FormData(form).entries());
-      ['qty', 'ggQty', 'rootWeeksMin', 'rootWeeksMax', 'readyDays'].forEach(k => obj[k] = Number(obj[k]) || 0);
-      obj.coldSensitive = Boolean(form.querySelector('[name="coldSensitive"]')?.checked);
-      obj.ipCheck = Boolean(form.querySelector('[name="ipCheck"]')?.checked);
-      obj.xylellaFlag = Boolean(form.querySelector('[name="xylellaFlag"]')?.checked);
+      const fd = new FormData(e.target);
+      const obj = Object.fromEntries(fd.entries());
+      ['ggQty', 'qty', 'rootWeeksMin', 'rootWeeksMax', 'readyDays'].forEach(k => obj[k] = Number(obj[k]) || 0);
+      obj.coldSensitive = fd.has('coldSensitive');
+      obj.ipCheck = fd.has('ipCheck');
+      obj.xylellaFlag = fd.has('xylellaFlag');
       if (oldId) {
         const idx = state.plants.findIndex(x => x.id === oldId);
         if (idx > -1) state.plants[idx] = { ...state.plants[idx], ...obj };
       } else {
         state.plants.unshift(obj);
       }
-      saveState(); closeModal(); render(); showToast(oldId ? 'Növény frissítve!' : 'Új növény hozzáadva!');
+      saveState(); closeModal(); render(); showToast('Növény elmentve!');
     }
 
     function deletePlant(id) {
-      openConfirm('Növény törlése', 'Biztosan törlöd ezt a növényt az adatbázisból?', () => {
+      openConfirm('Növény törlése', 'Biztosan törlöd ezt a növényt?', () => {
         state.plants = state.plants.filter(x => x.id !== id);
-        saveState(); render(); showToast('Növény törölve.');
-      });
-    }
-
-    function renderPropagation() {
-      return `
-        ${headerHtml('scissors', 'Szaporítási tételek', 'Saját szaporítási és cserepezési tételek nyomon követése', `
-          <button onclick="openPropagationModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
-            <i data-lucide="plus" class="w-4 h-4"></i> Új tétel
-          </button>
-        `)}
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
-              <tr>
-                <th class="px-4 py-3.5">Tétel / Növény</th>
-                <th class="px-4 py-3.5">Mód / Hely</th>
-                <th class="px-4 py-3.5 text-right">Indított / Kikelt</th>
-                <th class="px-4 py-3.5 text-right">Selejt</th>
-                <th class="px-4 py-3.5">Státusz</th>
-                <th class="px-4 py-3.5 text-right">Műveletek</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              ${state.propagation.map(r => `
-                <tr>
-                  <td class="px-4 py-3.5"><div class="font-mono text-xs text-slate-500">${esc(r.id)}</div><div class="font-semibold">${esc(getPlant(r.plantId).nameHu)}</div></td>
-                  <td class="px-4 py-3.5 text-xs"><div>${esc(r.method)}</div><div class="text-slate-500">${esc(r.place)}</div></td>
-                  <td class="px-4 py-3.5 text-right tabular-nums">${r.startQty} / ${r.emergedQty}</td>
-                  <td class="px-4 py-3.5 text-right tabular-nums text-red-600">-${r.wasteQty}</td>
-                  <td class="px-4 py-3.5"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(r.status)}</span></td>
-                  <td class="px-4 py-3.5 text-right whitespace-nowrap">
-                    <button onclick="openPropagationModal('${r.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
-                    <button onclick="deletePropagation('${r.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-    }
-
-    function openPropagationModal(id = null) {
-      const r = id ? state.propagation.find(x => x.id === id) : {
-        id: uid('T'), plantId: state.plants[0]?.id || '', method: LOOKUP_OPTIONS.propagationMethods[0],
-        place: LOOKUP_OPTIONS.places[0], startDate: '2027-02-15', startQty: 200, emergedQty: 180,
-        wasteQty: 20, status: LOOKUP_OPTIONS.batchStatuses[0], note: ''
-      };
-      openModal(id ? `Szaporítási tétel szerkesztése (${r.id})` : 'Új szaporítási tétel', `
-        <form onsubmit="savePropagationForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-          <div><label class="block text-xs font-semibold mb-1">Tétel ID</label><input name="id" required value="${esc(r.id)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(r.plantId)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Mód</label><select name="method" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.propagationMethods, r.method)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Hely</label><select name="place" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.places, r.place)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Indított db</label><input type="number" name="startQty" value="${r.startQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Kikelt / megmaradt db</label><input type="number" name="emergedQty" value="${r.emergedQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Selejt db</label><input type="number" name="wasteQty" value="${r.wasteQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.batchStatuses, r.status)}</select></div>
-          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Megjegyzés</label><textarea name="note" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-300">${esc(r.note || '')}</textarea></div>
-          <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
-            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
-          </div>
-        </form>
-      `);
-    }
-
-    function savePropagationForm(e, oldId) {
-      e.preventDefault();
-      const obj = Object.fromEntries(new FormData(e.target).entries());
-      ['startQty', 'emergedQty', 'wasteQty'].forEach(k => obj[k] = Number(obj[k]) || 0);
-      if (oldId) {
-        const idx = state.propagation.findIndex(x => x.id === oldId);
-        if (idx > -1) state.propagation[idx] = { ...state.propagation[idx], ...obj };
-      } else {
-        state.propagation.unshift(obj);
-      }
-      saveState(); closeModal(); render(); showToast('Szaporítási tétel elmentve!');
-    }
-
-    function deletePropagation(id) {
-      openConfirm('Tétel törlése', 'Biztosan törlöd ezt a szaporítási tételt?', () => {
-        state.propagation = state.propagation.filter(x => x.id !== id);
-        saveState(); render(); showToast('Tétel törölve.');
-      });
-    }
-
-    function renderGrowing() {
-      return `
-        ${headerHtml('flower-2', 'Továbbnevelés', 'Beérkezett cserepes és size I tételek továbbnevelése, edzése és selejtje', `
-          <button onclick="openGrowingModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
-            <i data-lucide="plus" class="w-4 h-4"></i> Új továbbnevelési tétel
-          </button>
-        `)}
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
-              <tr>
-                <th class="px-4 py-3.5">Tétel / Növény</th>
-                <th class="px-4 py-3.5">Forrás / Hely</th>
-                <th class="px-4 py-3.5">Cserép</th>
-                <th class="px-4 py-3.5 text-right">Beérkezett / Selejt</th>
-                <th class="px-4 py-3.5">Státusz</th>
-                <th class="px-4 py-3.5 text-right">Műveletek</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              ${state.growing.map(g => `
-                <tr>
-                  <td class="px-4 py-3.5"><div class="font-mono text-xs text-slate-500">${esc(g.id)}</div><div class="font-semibold">${esc(getPlant(g.plantId).nameHu)}</div></td>
-                  <td class="px-4 py-3.5 text-xs"><div>${esc(g.source)}</div><div class="text-slate-500">${esc(g.place)}</div></td>
-                  <td class="px-4 py-3.5 text-xs tabular-nums">${esc(g.startPot)} → ${esc(g.targetPot)} cm</td>
-                  <td class="px-4 py-3.5 text-right tabular-nums">${g.receivedQty} / <span class="text-red-600">-${g.wasteQty}</span></td>
-                  <td class="px-4 py-3.5"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(g.status)}</span></td>
-                  <td class="px-4 py-3.5 text-right whitespace-nowrap">
-                    <button onclick="openGrowingModal('${g.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
-                    <button onclick="deleteGrowing('${g.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-    }
-
-    function openGrowingModal(id = null) {
-      const g = id ? state.growing.find(x => x.id === id) : {
-        id: uid('TN'), plantId: state.plants[0]?.id || '', source: LOOKUP_OPTIONS.growingSources[0],
-        purchaseDate: '2027-02-15', receivedQty: 200, startPot: 9, targetPot: 12,
-        repotDate: '2027-02-16', medium: LOOKUP_OPTIONS.media[0], place: LOOKUP_OPTIONS.places[0],
-        wasteQty: 0, plannedReadyDate: '2027-05-15', status: LOOKUP_OPTIONS.batchStatuses[0], note: ''
-      };
-      openModal(id ? `Továbbnevelés szerkesztése (${g.id})` : 'Új továbbnevelési tétel', `
-        <form onsubmit="saveGrowingForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-          <div><label class="block text-xs font-semibold mb-1">Tétel ID</label><input name="id" required value="${esc(g.id)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(g.plantId)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Forrás</label><select name="source" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.growingSources, g.source)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Hely</label><select name="place" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.places, g.place)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Beérkezett db</label><input type="number" name="receivedQty" value="${g.receivedQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Selejt db</label><input type="number" name="wasteQty" value="${g.wasteQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Cserép (cm)</label><div class="flex gap-2"><input type="number" name="startPot" value="${g.startPot}" class="w-1/2 px-3 py-2 rounded-xl border border-slate-300" /><input type="number" name="targetPot" value="${g.targetPot}" class="w-1/2 px-3 py-2 rounded-xl border border-slate-300" /></div></div>
-          <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.batchStatuses, g.status)}</select></div>
-          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Megjegyzés</label><textarea name="note" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-300">${esc(g.note || '')}</textarea></div>
-          <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
-            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
-          </div>
-        </form>
-      `);
-    }
-
-    function saveGrowingForm(e, oldId) {
-      e.preventDefault();
-      const obj = Object.fromEntries(new FormData(e.target).entries());
-      ['receivedQty', 'wasteQty', 'startPot', 'targetPot'].forEach(k => obj[k] = Number(obj[k]) || 0);
-      if (oldId) {
-        const idx = state.growing.findIndex(x => x.id === oldId);
-        if (idx > -1) state.growing[idx] = { ...state.growing[idx], ...obj };
-      } else {
-        state.growing.unshift(obj);
-      }
-      saveState(); closeModal(); render(); showToast('Továbbnevelési tétel elmentve!');
-    }
-
-    function deleteGrowing(id) {
-      openConfirm('Tétel törlése', 'Biztosan törlöd ezt a továbbnevelési tételt?', () => {
-        state.growing = state.growing.filter(x => x.id !== id);
-        saveState(); render(); showToast('Tétel törölve.');
+        saveState(); closeModal(); render(); showToast('Tétel törölve.');
       });
     }
 
     function renderTasks() {
       const filtered = state.tasks.filter(t => state.taskStatusFilter === 'all' || t.status === state.taskStatusFilter);
       return `
-        ${headerHtml('calendar-clock', 'Munkanaptár', 'Ütemezett kertészeti feladatok, felelősök és csúszásfigyelés', `
+        ${headerHtml('calendar-clock', 'Munkanaptár', 'Ütemezett feladatok, határidők, felelősök és csúszásfigyelés', `
           <button onclick="openTaskModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
             <i data-lucide="plus" class="w-4 h-4"></i> Új feladat
           </button>
         `)}
         <div class="bg-white rounded-2xl border border-slate-200 p-4 mb-6 shadow-sm flex flex-wrap gap-2">
           ${['all', ...LOOKUP_OPTIONS.taskStatuses].map(st => `
-            <button onclick="state.taskStatusFilter='${st}'; render();" class="px-3 py-1.5 rounded-xl text-xs font-semibold border ${state.taskStatusFilter === st ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200'}">${st === 'all' ? 'Összes' : st}</button>
+            <button onclick="state.taskStatusFilter='${st}'; render();" class="px-3 py-1.5 rounded-xl text-xs font-semibold border ${state.taskStatusFilter === st ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200'}">
+              ${st === 'all' ? 'Mind' : st}
+            </button>
           `).join('')}
         </div>
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-          <table class="w-full text-sm text-left">
+          <table class="w-full text-base text-left">
             <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3.5">Határidő</th>
-                <th class="px-4 py-3.5">Feladat / Növény</th>
-                <th class="px-4 py-3.5">Felelős</th>
-                <th class="px-4 py-3.5">Státusz</th>
-                <th class="px-4 py-3.5 text-right">Műveletek</th>
+                <th class="px-4 py-3.5 text-[13px]">Határidő</th>
+                <th class="px-4 py-3.5 text-[13px]">Feladat / Növény</th>
+                <th class="px-4 py-3.5 text-[13px]">Típus / Hely</th>
+                <th class="px-4 py-3.5 text-[13px]">Felelős</th>
+                <th class="px-4 py-3.5 text-[13px]">Státusz</th>
+                <th class="px-4 py-3.5 text-[13px] text-right">Műveletek</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${filtered.map(t => {
-                const delay = calcDelayDays(t.plannedDate, t.doneDate, t.status);
+              ${filtered.length ? filtered.map(tk => {
+                const delay = calcDelayDays(tk.plannedDate, tk.doneDate, tk.status);
                 return `
                   <tr>
-                    <td class="px-4 py-3.5 font-mono text-xs whitespace-nowrap">${esc(t.plannedDate || '-')} ${delay > 0 && t.status !== 'Kész' ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-bold">+${delay}d</span>` : ''}</td>
-                    <td class="px-4 py-3.5"><div class="font-semibold">${esc(t.description)}</div><div class="text-xs text-slate-500">${esc(getPlant(t.plantId).nameHu)} · ${esc(t.type)}</div></td>
-                    <td class="px-4 py-3.5 text-xs">${esc(t.owner)}</td>
-                    <td class="px-4 py-3.5"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">${esc(t.status)}</span></td>
-                    <td class="px-4 py-3.5 text-right whitespace-nowrap">
-                      <button onclick="openTaskModal('${t.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
-                      <button onclick="deleteTask('${t.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">
+                      ${esc(fmtDateDot(tk.plannedDate))}
+                      ${delay > 0 ? `<div class="text-xs font-sans font-bold text-red-600">+${delay} nap késés</div>` : ''}
+                    </td>
+                    <td class="px-4 py-4">
+                      <div class="font-semibold text-base text-slate-900">${esc(tk.description)}</div>
+                      <div class="text-xs text-slate-500">${esc(getPlant(tk.plantId).nameHu)} · <span class="font-mono">${esc(tk.id)}</span></div>
+                    </td>
+                    <td class="px-4 py-4 text-sm"><div>${esc(tk.type)}</div><div class="text-slate-500">${esc(tk.place || '-')}</div></td>
+                    <td class="px-4 py-4 text-sm whitespace-nowrap">${esc(tk.owner || '-')}</td>
+                    <td class="px-4 py-4 whitespace-nowrap">
+                      <button onclick="toggleTaskDone('${tk.id}')" class="px-2.5 py-1 rounded-full text-xs font-semibold ${tk.status === 'Kész' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'}">
+                        ${esc(tk.status)}
+                      </button>
+                    </td>
+                    <td class="px-4 py-4 text-right whitespace-nowrap">
+                      <button onclick="openTaskModal('${tk.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                      <button onclick="deleteTask('${tk.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                     </td>
                   </tr>
                 `;
-              }).join('')}
+              }).join('') : `
+                <tr><td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">Nincs megjeleníthető feladat.</td></tr>
+              `}
             </tbody>
           </table>
         </div>
@@ -1151,20 +1012,20 @@
     }
 
     function openTaskModal(id = null) {
-      const t = id ? state.tasks.find(x => x.id === id) : {
+      const tk = id ? state.tasks.find(x => x.id === id) : {
         id: uid('F'), batchId: '', plantId: state.plants[0]?.id || '', type: LOOKUP_OPTIONS.taskTypes[0],
-        description: '', plannedDate: '2027-02-20', doneDate: '', owner: LOOKUP_OPTIONS.taskOwners[0],
-        place: LOOKUP_OPTIONS.places[0], priority: 'Normál', status: 'Nyitott'
+        description: '', plannedDate: new Date().toISOString().slice(0, 10), doneDate: '',
+        owner: LOOKUP_OPTIONS.taskOwners[0], place: LOOKUP_OPTIONS.places[0], priority: 'Normál', status: 'Nyitott'
       };
-      openModal(id ? `Feladat szerkesztése (${t.id})` : 'Új feladat', `
+      openModal(id ? `Feladat szerkesztése (${tk.id})` : 'Új feladat', `
         <form onsubmit="saveTaskForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-          <div><label class="block text-xs font-semibold mb-1">Határidő</label><input type="date" name="plannedDate" value="${esc(t.plannedDate)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(t.plantId)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Típus</label><select name="type" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskTypes, t.type)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Felelős</label><select name="owner" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskOwners, t.owner)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskStatuses, t.status)}</select></div>
-          <div><label class="block text-xs font-semibold mb-1">Prioritás</label><select name="priority" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.priorities, t.priority)}</select></div>
-          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Leírás</label><input name="description" required value="${esc(t.description)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Határidő</label><input type="date" name="plannedDate" required value="${esc(tk.plannedDate)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(tk.plantId)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Típus</label><select name="type" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskTypes, tk.type)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Felelős</label><select name="owner" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskOwners, tk.owner)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Hely</label><select name="place" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.places, tk.place)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.taskStatuses, tk.status)}</select></div>
+          <div class="sm:col-span-2"><label class="block text-xs font-semibold mb-1">Leírás</label><input name="description" required value="${esc(tk.description)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
             <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
@@ -1176,6 +1037,7 @@
     function saveTaskForm(e, oldId) {
       e.preventDefault();
       const obj = Object.fromEntries(new FormData(e.target).entries());
+      if (obj.status === 'Kész' && !obj.doneDate) obj.doneDate = new Date().toISOString().slice(0, 10);
       if (oldId) {
         const idx = state.tasks.findIndex(x => x.id === oldId);
         if (idx > -1) state.tasks[idx] = { ...state.tasks[idx], ...obj };
@@ -1186,6 +1048,19 @@
       saveState(); closeModal(); render(); showToast('Feladat elmentve!');
     }
 
+    function toggleTaskDone(id) {
+      const tk = state.tasks.find(x => x.id === id);
+      if (!tk) return;
+      if (tk.status === 'Kész') {
+        tk.status = 'Nyitott';
+        tk.doneDate = '';
+      } else {
+        tk.status = 'Kész';
+        tk.doneDate = new Date().toISOString().slice(0, 10);
+      }
+      saveState(); render();
+    }
+
     function deleteTask(id) {
       openConfirm('Feladat törlése', 'Biztosan törlöd ezt a feladatot?', () => {
         state.tasks = state.tasks.filter(x => x.id !== id);
@@ -1193,38 +1068,209 @@
       });
     }
 
-    function addDaysIso(isoDate, days) {
-      if (!isoDate) return '-';
-      const d = new Date(isoDate + 'T00:00:00');
-      if (Number.isNaN(d.getTime())) return '-';
-      d.setDate(d.getDate() + (Number(days) || 0));
-      return d.toISOString().slice(0, 10);
+    function renderPropagation() {
+      return `
+        ${headerHtml('scissors', 'Szaporítási tételek', 'Magvetés, dugványozás, tőosztás és cserepezés követése · Egységes táblázatos nézet', `
+          <button onclick="openPropagationModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
+            <i data-lucide="plus" class="w-4 h-4"></i> Új szaporítási tétel
+          </button>
+        `)}
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+          <table class="w-full text-base text-left">
+            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+              <tr>
+                <th class="px-4 py-3.5 text-[13px]">Kezdés</th>
+                <th class="px-4 py-3.5 text-[13px]">Tétel / Növény</th>
+                <th class="px-4 py-3.5 text-[13px]">Mód / Hely</th>
+                <th class="px-4 py-3.5 text-[13px] text-right">Indított / Selejt</th>
+                <th class="px-4 py-3.5 text-[13px]">Státusz</th>
+                <th class="px-4 py-3.5 text-[13px] text-right">Műveletek</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${state.propagation.length ? state.propagation.map(r => `
+                <tr>
+                  <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(fmtDateDot(r.startDate || '-'))}</td>
+                  <td class="px-4 py-4">
+                    <div class="font-mono text-xs text-slate-500">${esc(r.id)}</div>
+                    <div class="font-semibold text-base text-slate-900">${esc(getPlant(r.plantId).nameHu)}</div>
+                    ${r.note ? `<div class="text-xs text-slate-500 mt-0.5">${esc(r.note)}</div>` : ''}
+                  </td>
+                  <td class="px-4 py-4 text-sm"><div>${esc(r.method || '-')}</div><div class="text-slate-500">${esc(r.place || '-')}</div></td>
+                  <td class="px-4 py-4 text-sm text-right tabular-nums whitespace-nowrap">${Number(r.startQty || 0).toLocaleString('hu-HU')} / <span class="text-red-600 font-semibold">-${Number(r.wasteQty || 0).toLocaleString('hu-HU')}</span></td>
+                  <td class="px-4 py-4 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(r.status || 'Tervezett')}</span></td>
+                  <td class="px-4 py-4 text-right whitespace-nowrap">
+                    <button onclick="openPropagationModal('${r.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                    <button onclick="deletePropagation('${r.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                  </td>
+                </tr>
+              `).join('') : `
+                <tr><td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">Nincs még szaporítási tétel rögzítve.</td></tr>
+              `}
+            </tbody>
+          </table>
+        </div>
+      `;
     }
 
-    function fmtDateDot(isoDate) {
-      if (!isoDate || isoDate === '-') return '-';
-      const clean = String(isoDate).trim().slice(0, 10).replace(/-/g, '.');
-      return clean;
+    function openPropagationModal(id = null) {
+      const r = id ? state.propagation.find(x => x.id === id) : {
+        id: uid('T'), plantId: state.plants[0]?.id || '', method: LOOKUP_OPTIONS.propagationMethods[0],
+        place: LOOKUP_OPTIONS.places[0], startDate: new Date().toISOString().slice(0, 10),
+        startQty: 200, wasteQty: 0, status: LOOKUP_OPTIONS.batchStatuses[0], note: ''
+      };
+      openModal(id ? `Szaporítási tétel szerkesztése (${r.id})` : 'Új szaporítási tétel', `
+        <form onsubmit="savePropagationForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div><label class="block text-xs font-semibold mb-1">Kezdés dátuma</label><input type="date" name="startDate" required value="${esc(r.startDate)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(r.plantId)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Mód</label><select name="method" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.propagationMethods, r.method)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Hely</label><select name="place" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.places, r.place)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Indított db</label><input type="number" min="0" name="startQty" value="${r.startQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Selejt db</label><input type="number" min="0" name="wasteQty" value="${r.wasteQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.batchStatuses, r.status)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Megjegyzés</label><input name="note" value="${esc(r.note || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
+            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function savePropagationForm(e, oldId) {
+      e.preventDefault();
+      const obj = Object.fromEntries(new FormData(e.target).entries());
+      obj.startQty = Number(obj.startQty) || 0;
+      obj.wasteQty = Number(obj.wasteQty) || 0;
+      if (oldId) {
+        const idx = state.propagation.findIndex(x => x.id === oldId);
+        if (idx > -1) state.propagation[idx] = { ...state.propagation[idx], ...obj };
+      } else {
+        obj.id = uid('T');
+        state.propagation.unshift(obj);
+      }
+      saveState(); closeModal(); render(); showToast('Szaporítási tétel elmentve!');
+    }
+
+    function deletePropagation(id) {
+      openConfirm('Szaporítási tétel törlése', 'Biztosan törlöd ezt a tételt?', () => {
+        state.propagation = state.propagation.filter(x => x.id !== id);
+        saveState(); render(); showToast('Tétel törölve.');
+      });
+    }
+
+    function renderGrowing() {
+      return `
+        ${headerHtml('flower-2', 'Továbbnevelés', 'Beérkezett cserepes és size I tételek továbbnevelése, edzése és selejtje · Egységes táblázatos nézet', `
+          <button onclick="openGrowingModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
+            <i data-lucide="plus" class="w-4 h-4"></i> Új továbbnevelési tétel
+          </button>
+        `)}
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+          <table class="w-full text-base text-left">
+            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+              <tr>
+                <th class="px-4 py-3.5 text-[13px]">Beérkezés</th>
+                <th class="px-4 py-3.5 text-[13px]">Tétel / Növény</th>
+                <th class="px-4 py-3.5 text-[13px]">Forrás / Hely</th>
+                <th class="px-4 py-3.5 text-[13px]">Cserép</th>
+                <th class="px-4 py-3.5 text-[13px] text-right">Beérkezett / Selejt</th>
+                <th class="px-4 py-3.5 text-[13px]">Státusz</th>
+                <th class="px-4 py-3.5 text-[13px] text-right">Műveletek</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${state.growing.length ? state.growing.map(g => `
+                <tr>
+                  <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(fmtDateDot(g.purchaseDate || g.repotDate || '-'))}</td>
+                  <td class="px-4 py-4"><div class="font-mono text-xs text-slate-500">${esc(g.id)}</div><div class="font-semibold text-base">${esc(getPlant(g.plantId).nameHu)}</div></td>
+                  <td class="px-4 py-4 text-sm"><div>${esc(g.source)}</div><div class="text-slate-500">${esc(g.place)}</div></td>
+                  <td class="px-4 py-4 text-sm tabular-nums whitespace-nowrap">${esc(g.startPot)} → ${esc(g.targetPot)} cm</td>
+                  <td class="px-4 py-4 text-sm text-right tabular-nums whitespace-nowrap">${g.receivedQty} / <span class="text-red-600 font-semibold">-${g.wasteQty}</span></td>
+                  <td class="px-4 py-4 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">${esc(g.status)}</span></td>
+                  <td class="px-4 py-4 text-right whitespace-nowrap">
+                    <button onclick="openGrowingModal('${g.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                    <button onclick="deleteGrowing('${g.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                  </td>
+                </tr>
+              `).join('') : `
+                <tr>
+                  <td colspan="7" class="px-4 py-8 text-center text-sm text-slate-500">Nincs még továbbnevelési tétel rögzítve.</td>
+                </tr>
+              `}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function openGrowingModal(id = null) {
+      const g = id ? state.growing.find(x => x.id === id) : {
+        id: uid('TN'), plantId: state.plants[0]?.id || '', source: LOOKUP_OPTIONS.growingSources[0],
+        purchaseDate: new Date().toISOString().slice(0, 10), receivedQty: 100, startPot: 9, targetPot: 12,
+        repotDate: new Date().toISOString().slice(0, 10), medium: LOOKUP_OPTIONS.media[0],
+        place: LOOKUP_OPTIONS.places[0], wasteQty: 0, status: LOOKUP_OPTIONS.batchStatuses[0], note: ''
+      };
+      openModal(id ? `Továbbnevelési tétel szerkesztése (${g.id})` : 'Új továbbnevelési tétel', `
+        <form onsubmit="saveGrowingForm(event, '${id || ''}')" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div><label class="block text-xs font-semibold mb-1">Beérkezés dátuma</label><input type="date" name="purchaseDate" required value="${esc(g.purchaseDate || g.repotDate)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Növény</label><select name="plantId" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${plantOptionsHtml(g.plantId)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Forrás</label><select name="source" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.growingSources, g.source)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Hely</label><select name="place" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.places, g.place)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Kezdő cserép (cm)</label><input type="number" min="1" name="startPot" value="${g.startPot}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Cél cserép (cm)</label><input type="number" min="1" name="targetPot" value="${g.targetPot}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Beérkezett db</label><input type="number" min="0" name="receivedQty" value="${g.receivedQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Selejt db</label><input type="number" min="0" name="wasteQty" value="${g.wasteQty}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div><label class="block text-xs font-semibold mb-1">Státusz</label><select name="status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">${selectOptionsHtml(LOOKUP_OPTIONS.batchStatuses, g.status)}</select></div>
+          <div><label class="block text-xs font-semibold mb-1">Megjegyzés</label><input name="note" value="${esc(g.note || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+          <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300">Mégse</button>
+            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold">Mentés</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function saveGrowingForm(e, oldId) {
+      e.preventDefault();
+      const obj = Object.fromEntries(new FormData(e.target).entries());
+      ['receivedQty', 'startPot', 'targetPot', 'wasteQty'].forEach(k => obj[k] = Number(obj[k]) || 0);
+      if (oldId) {
+        const idx = state.growing.findIndex(x => x.id === oldId);
+        if (idx > -1) state.growing[idx] = { ...state.growing[idx], ...obj };
+      } else {
+        obj.id = uid('TN');
+        state.growing.unshift(obj);
+      }
+      saveState(); closeModal(); render(); showToast('Továbbnevelési tétel elmentve!');
+    }
+
+    function deleteGrowing(id) {
+      openConfirm('Továbbnevelési tétel törlése', 'Biztosan törlöd ezt a tételt?', () => {
+        state.growing = state.growing.filter(x => x.id !== id);
+        saveState(); render(); showToast('Tétel törölve.');
+      });
     }
 
     function renderProtection() {
       const fDate = (state.protFilterDate || '').toLowerCase().trim();
       const fPlant = (state.protFilterPlant || '').toLowerCase().trim();
-      const fProduct = (state.protFilterProduct || '').toLowerCase().trim();
+      const fProd = (state.protFilterProduct || '').toLowerCase().trim();
 
-      const filtered = state.protection.filter(p => {
-        const plantName = `${getPlant(p.plantId).nameHu || ''} ${p.issue || ''}`.toLowerCase();
-        const prodName = `${p.product || ''} ${p.active || ''}`.toLowerCase();
-        const rawDate = String(p.date || '').toLowerCase();
-        const dotDate = fmtDateDot(p.date).toLowerCase();
-        return (!fDate || rawDate.includes(fDate) || dotDate.includes(fDate))
-          && (!fPlant || plantName.includes(fPlant))
-          && (!fProduct || prodName.includes(fProduct));
-      });
+      const rows = [...state.protection]
+        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+        .filter(p => {
+          const plant = getPlant(p.plantId);
+          const dateDot = fmtDateDot(p.date).toLowerCase();
+          const dateRaw = String(p.date || '').toLowerCase();
+          const dateOk = !fDate || dateDot.includes(fDate) || dateRaw.includes(fDate);
+          const plantOk = !fPlant || `${plant.id} ${plant.nameHu} ${plant.nameBot} ${p.issue || ''}`.toLowerCase().includes(fPlant);
+          const prodOk = !fProd || `${p.product || ''} ${p.active || ''} ${p.licenseNo || ''}`.toLowerCase().includes(fProd);
+          return dateOk && plantOk && prodOk;
+        });
 
-      const sorted = filtered.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
       return `
-        ${headerHtml('shield-check', 'Növényvédelem (NÉBIH & 2027 szabályok)', 'Dátum szerinti növekvő kezelési napló · Oszlopfejléces keresés · Legkorábbi ismétlés és hivatalos NÉBIH forrás', `
+        ${headerHtml('shield-check', 'Növényvédelem (NÉBIH & 2027 szabályok)', 'Dátum szerinti napló · Legkorábbi ismétlési időpont hivatalos NÉBIH forrással', `
           <button onclick="openProtectionModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
             <i data-lucide="plus" class="w-4 h-4"></i> Új kezelés
           </button>
@@ -1233,37 +1279,44 @@
           <table class="w-full text-base text-left">
             <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3.5 align-top">
-                  <div class="text-[13px]">Dátum</div>
-                  <input id="prot-filter-date" type="text" value="${esc(state.protFilterDate)}" placeholder="pl. 2027.01.01" oninput="state.protFilterDate=this.value; render(); const el=document.getElementById('prot-filter-date'); if(el){el.focus(); el.setSelectionRange(el.value.length, el.value.length);}" class="mt-1.5 w-32 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case text-slate-800" />
+                <th class="px-4 py-3.5 text-[13px] align-top">
+                  <div>Dátum</div>
+                  <input type="text" value="${esc(state.protFilterDate)}" oninput="state.protFilterDate=this.value; render();" placeholder="2027.01.01…" class="mt-1.5 w-32 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case" />
                 </th>
-                <th class="px-4 py-3.5 align-top">
-                  <div class="text-[13px]">Növény / Károsító</div>
-                  <input id="prot-filter-plant" type="text" value="${esc(state.protFilterPlant)}" placeholder="Növény keresés..." oninput="state.protFilterPlant=this.value; render(); const el=document.getElementById('prot-filter-plant'); if(el){el.focus(); el.setSelectionRange(el.value.length, el.value.length);}" class="mt-1.5 w-full min-w-[150px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case text-slate-800" />
+                <th class="px-4 py-3.5 text-[13px] align-top">
+                  <div>Növény / Károsító</div>
+                  <input type="text" value="${esc(state.protFilterPlant)}" oninput="state.protFilterPlant=this.value; render();" placeholder="Növénynév…" class="mt-1.5 w-full max-w-[220px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case" />
                 </th>
-                <th class="px-4 py-3.5 align-top">
-                  <div class="text-[13px]">Készítmény &amp; Hatóanyag</div>
-                  <input id="prot-filter-product" type="text" value="${esc(state.protFilterProduct)}" placeholder="Szer / hatóanyag..." oninput="state.protFilterProduct=this.value; render(); const el=document.getElementById('prot-filter-product'); if(el){el.focus(); el.setSelectionRange(el.value.length, el.value.length);}" class="mt-1.5 w-full min-w-[160px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case text-slate-800" />
+                <th class="px-4 py-3.5 text-[13px] align-top">
+                  <div>Készítmény &amp; Hatóanyag</div>
+                  <input type="text" value="${esc(state.protFilterProduct)}" oninput="state.protFilterProduct=this.value; render();" placeholder="Anyag / hatóanyag…" class="mt-1.5 w-full max-w-[240px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-normal normal-case" />
                 </th>
-                <th class="px-4 py-3.5 align-top"><div class="text-[13px]">Dózis</div></th>
-                <th class="px-4 py-3.5 align-top"><div class="text-[13px]">Újból alkalmazható</div></th>
-                <th class="px-4 py-3.5 align-top text-right"><div class="text-[13px]">Műveletek</div></th>
+                <th class="px-4 py-3.5 text-[13px] align-top">Dózis</th>
+                <th class="px-4 py-3.5 text-[13px] align-top">Újból alkalmazható</th>
+                <th class="px-4 py-3.5 text-[13px] text-right align-top">Műveletek</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${sorted.length ? sorted.map(p => {
+              ${rows.length ? rows.map(p => {
+                const plant = getPlant(p.plantId);
                 const interval = Number(p.minInterval) || 14;
-                const nextDate = addDaysIso(p.date, interval);
+                const nextIso = addDaysIso(p.date, interval);
+                const srcUrl = p.sourceUrl || NEBIH_URL;
                 return `
                   <tr>
                     <td class="px-4 py-4 font-mono text-sm whitespace-nowrap">${esc(fmtDateDot(p.date))}</td>
-                    <td class="px-4 py-4"><div class="font-semibold text-base">${esc(getPlant(p.plantId).nameHu)}</div><div class="text-sm text-slate-500">${esc(p.issue)}</div></td>
-                    <td class="px-4 py-4 text-sm"><div class="font-semibold text-[15px]">${esc(p.product)}</div><div class="text-slate-500">${esc(p.active || '')}</div></td>
-                    <td class="px-4 py-4 text-sm tabular-nums whitespace-nowrap">${esc(p.dose)} ${esc(p.doseUnit)}</td>
+                    <td class="px-4 py-4">
+                      <div class="font-semibold text-base text-slate-900">${esc(plant.nameHu)}</div>
+                      <div class="text-xs text-slate-500">${esc(p.issue || '-')}</div>
+                    </td>
+                    <td class="px-4 py-4 text-sm">
+                      <div class="font-semibold text-slate-900">${esc(p.product || '-')}</div>
+                      <div class="text-xs text-slate-500">${esc(p.active || 'Hatóanyag nincs megadva')}</div>
+                    </td>
+                    <td class="px-4 py-4 text-sm tabular-nums whitespace-nowrap">${esc(p.dose || '-')} ${esc(p.doseUnit || '')}</td>
                     <td class="px-4 py-4 text-sm whitespace-nowrap">
-                      <span class="font-mono font-bold text-emerald-800">${esc(fmtDateDot(nextDate))}</span>
-                      <span class="text-slate-500">(${interval} nap)</span>
-                      <div><a href="${esc(p.sourceUrl || NEBIH_URL)}" target="_blank" rel="noopener" class="underline text-sky-700 text-xs">NÉBIH okirat</a></div>
+                      <div class="font-mono font-semibold text-emerald-800">${esc(fmtDateDot(nextIso))}</div>
+                      <div class="text-xs text-slate-500">${interval} nap · <a href="${esc(srcUrl)}" target="_blank" rel="noopener" class="underline text-sky-700">NÉBIH</a></div>
                     </td>
                     <td class="px-4 py-4 text-right whitespace-nowrap">
                       <button onclick="openProtectionModal('${p.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
@@ -1272,9 +1325,7 @@
                   </tr>
                 `;
               }).join('') : `
-                <tr>
-                  <td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">Nincs a szűrési feltételeknek megfelelő kezelés.</td>
-                </tr>
+                <tr><td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">Nincs találat a szűrési feltételekre.</td></tr>
               `}
             </tbody>
           </table>
